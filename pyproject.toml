@@ -1,0 +1,17 @@
+[project]
+name = "mcp-gateway"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "devan191", email = "devan23191@iiitd.ac.in" }
+]
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+mcp-gateway = "mcp_gateway:main"
+
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13.0"]
+build-backend = "uv_build"
