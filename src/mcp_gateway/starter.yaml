@@ -21,6 +21,9 @@ server:
   allowed_origins: ["http://localhost:*", "http://127.0.0.1:*"]
   # Who a stdio client (or an HTTP client when auth.mode is none) is treated as.
   local_principal: local
+  # Prometheus metrics at /metrics. Set metrics_token to require "Authorization: Bearer ...".
+  metrics: true
+  # metrics_token: ${GATEWAY_METRICS_TOKEN}
 
 auth:
   # none for stdio and local use; jwt (jwks_url, or jwt_secret for development) for a shared
@@ -63,6 +66,13 @@ policy:
     - description: only admins may delete notes
       principals: ["group:admins"]
       tools: ["notes__delete_note"]
+    # Rules can also match what a server says about its own tools, e.g. hide every tool
+    # marked destructive from everyone but admins:
+    # - description: no destructive tools for non-admins
+    #   principals: ["*"]
+    #   tools: ["*"]
+    #   effect: deny
+    #   annotations: {destructiveHint: true}
     - description: guardrail for every tool - no path traversal or cloud metadata URLs
       principals: ["*"]
       tools: ["*"]
@@ -86,10 +96,29 @@ limits:
   burst: 20
   max_argument_bytes: 64000
   max_result_bytes: 1000000
+  max_concurrent_calls: 16
 
 dlp:
   enabled: true
+  # Refuse calls whose arguments carry a key, token or password.
   block_on_secret: true
+  # Replace secrets that appear in tool results with [REDACTED:kind].
+  redact_results: true
+
+ssrf:
+  # Refuse arguments that point at internal addresses: localhost, private networks,
+  # cloud metadata, file: URLs. List hosts a tool may legitimately reach in allow_hosts.
+  enabled: true
+  allow_hosts: []
+  # exempt_tools: ["browser__*"]
+
+# Toxic flows: stop a session that read untrusted content (web, email, issues) and private
+# data from then sending anything out. Off until you label your tools.
+# flows:
+#   enabled: true
+#   untrusted: ["web__*", "mail__read*"]
+#   private: ["files__*", "db__*"]
+#   sinks: ["mail__send*", "http__post*"]
 
 result_guard:
   enabled: true

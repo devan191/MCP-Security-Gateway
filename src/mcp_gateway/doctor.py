@@ -72,6 +72,12 @@ def review(cfg: GatewayConfig, config_path: Path | None = None) -> list[Advice]:
     if cfg.auth.mode == "jwt" and cfg.auth.jwt_secret:
         add(Advice("medium", "auth uses a shared HS256 secret",
                    "use your identity provider's jwks_url in production"))
+    placeholder = ("change-me", "changeme", "example", "secret-secret", "password")
+    secrets = [cfg.auth.jwt_secret or "", *cfg.auth.static_tokens]
+    if any(word in str(sec).lower() for sec in secrets for word in placeholder):
+        add(Advice("high", "an auth secret still looks like a placeholder",
+                   "replace it with a long random value, e.g. "
+                   "python -c \"import secrets; print(secrets.token_urlsafe(48))\""))
     if cfg.auth.mode == "static":
         add(Advice("medium", "auth uses static tokens",
                    "fine for a small team; rotate them and prefer jwt with an identity provider"))

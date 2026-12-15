@@ -1,6 +1,6 @@
 # Evaluation results
 
-Gateway 0.1.1, run 2026-12-15 on Python 3.12.3 (Linux).
+Gateway 0.2.0, run 2026-12-15 on Python 3.12.3 (Linux).
 Reproduce with `uv run python -m evals.run_all`.
 
 ## 1. Tool-poisoning scanner
@@ -63,10 +63,10 @@ Missed on test (kept here on purpose, not tuned away):
 
 | Path | p50 | p95 | p99 |
 |---|---|---|---|
-| direct | 0.34 ms | 0.46 ms | 0.55 ms |
-| via gateway | 2.82 ms | 3.32 ms | 4.39 ms |
+| direct | 0.33 ms | 0.44 ms | 0.52 ms |
+| via gateway | 2.94 ms | 3.50 ms | 4.24 ms |
 
-Overhead: **+2.48 ms p50**, +2.86 ms p95. The scanner checks about 8,084 tool definitions per second.
+Overhead: **+2.61 ms p50**, +3.05 ms p95. The scanner checks about 8,142 tool definitions per second.
 
 ## 5. Public benchmarks
 

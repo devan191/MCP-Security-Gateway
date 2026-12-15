@@ -66,6 +66,17 @@ def test_doctor_flags_risky_settings(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert "HIGH" not in capsys.readouterr().out
 
 
+def test_doctor_flags_placeholder_secret(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JWT_SECRET", "change-me-to-at-least-32-random-characters")
+    cfg = tmp_path / "gw.yaml"
+    cfg.write_text("auth:\n  mode: jwt\n  jwt_secret: ${JWT_SECRET}\n  jwt_algorithms: [HS256]\n"
+                   "  issuer_url: https://id.example\n  resource_url: http://localhost:8000/mcp\n",
+                   encoding="utf-8")
+    assert main(["doctor", "-c", str(cfg)]) == 1
+    assert "placeholder" in capsys.readouterr().out
+
+
 def test_pins_diff_shows_the_change(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     db = f"sqlite+aiosqlite:///{(tmp_path / 'g.db').as_posix()}"
     cfg = tmp_path / "gw.yaml"
