@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -21,6 +22,7 @@ from mcp_gateway import __version__
 from mcp_gateway.auth import JwtTokenVerifier, StaticTokenVerifier
 from mcp_gateway.config import GatewayConfig
 from mcp_gateway.gateway import Gateway
+from mcp_gateway.http_security import SecurityMiddleware
 from mcp_gateway.metrics import Metrics
 from mcp_gateway.store import Store
 from mcp_gateway.upstreams import InProcessServer, UpstreamManager
@@ -128,12 +130,17 @@ class GatewayRuntime:
                 return JSONResponse({"status": "starting"}, status_code=503)
             ups = gw.upstreams.health()
             ok = all(u["connected"] for u in ups.values())
-            return JSONResponse({
-                "status": "ok" if ok else "degraded", "version": __version__,
-                "tools": len(gw.catalog), "upstreams": ups,
-            })
+            body: dict[str, Any] = {"status": "ok" if ok else "degraded"}
+            if cfg.server.health_details:
+                body.update({"version": __version__, "tools": len(gw.catalog), "upstreams": ups})
+            return JSONResponse(body)
 
-        async def metrics(_: Request) -> Response:
+        async def metrics(request: Request) -> Response:
+            token = cfg.server.metrics_token
+            if token:
+                sent = request.headers.get("authorization", "")
+                if not hmac.compare_digest(sent.encode(), f"Bearer {token}".encode()):
+                    return PlainTextResponse("unauthorized", status_code=401)
             return PlainTextResponse(self.metrics.render(),
                                      media_type="text/plain; version=0.0.4")
 
@@ -142,14 +149,16 @@ class GatewayRuntime:
             allowed_hosts=cfg.server.allowed_hosts,
             allowed_origins=cfg.server.allowed_origins,
         )
-        return self.build_server().streamable_http_app(
+        routes = [Route("/health", health, methods=["GET"])]
+        if cfg.server.metrics:
+            routes.append(Route("/metrics", metrics, methods=["GET"]))
+        app = self.build_server().streamable_http_app(
             streamable_http_path="/mcp",
             transport_security=security,
             host=cfg.server.host,
             auth=auth,
             token_verifier=verifier,
-            custom_starlette_routes=[
-                Route("/health", health, methods=["GET"]),
-                Route("/metrics", metrics, methods=["GET"]),
-            ],
+            custom_starlette_routes=routes,
         )
+        app.add_middleware(SecurityMiddleware, max_body_bytes=cfg.limits.max_request_bytes)
+        return app

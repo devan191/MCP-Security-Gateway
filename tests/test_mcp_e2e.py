@@ -6,7 +6,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import httpx2
@@ -124,8 +124,28 @@ async def test_http_requires_token(http_gateway: str) -> None:
         prm = await http.get(f"{http_gateway}/.well-known/oauth-protected-resource/mcp")
         assert prm.status_code == 200
         assert prm.json()["authorization_servers"] == ["https://auth.example.com/"]
-        health = (await http.get(f"{http_gateway}/health")).json()
-        assert health["status"] == "ok" and health["upstreams"]["notes"]["connected"]
+        health = await http.get(f"{http_gateway}/health")
+        # No upstream names or errors unless server.health_details is on.
+        assert health.json() == {"status": "ok"}
+        assert health.headers["x-content-type-options"] == "nosniff"
+        assert health.headers["cache-control"] == "no-store"
+
+
+async def test_http_refuses_oversized_bodies(http_gateway: str) -> None:
+    """The body limit applies before authentication, so it can't be used to exhaust memory."""
+    async with httpx2.AsyncClient() as http:
+        big = b"x" * 5_000_000
+        r = await http.post(f"{http_gateway}/mcp", content=big,
+                            headers={"content-type": "application/json"})
+        assert r.status_code == 413
+
+        async def chunks() -> AsyncIterator[bytes]:
+            for _ in range(6):
+                yield b"x" * 1_000_000
+
+        r = await http.post(f"{http_gateway}/mcp", content=chunks(),
+                            headers={"content-type": "application/json"})
+        assert r.status_code in (413, 401)
 
 
 async def test_http_rejects_token_for_other_audience(http_gateway: str) -> None:

@@ -10,12 +10,15 @@ It is a first line of defence, not a guarantee. See docs/THREAT_MODEL.md.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
-import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
+
+from mcp_gateway.normalize import ANSI, BIDI, TAG_CHARS, ZERO_WIDTH, fold, has_mixed_script_word
 
 Verdict = Literal["clean", "suspicious", "malicious"]
 
@@ -154,9 +157,21 @@ RESULT_RULES: tuple[_Rule, ...] = tuple(
        "addresses AI agents reading the content"),
 )
 
-_ZERO_WIDTH = re.compile("[​-‏⁠-⁤﻿­᠎]")
-_BIDI = re.compile("[‪-‮⁦-⁩]")
-_TAG_CHARS = re.compile("[\U000e0000-\U000e007f]")
+_ZERO_WIDTH = ZERO_WIDTH
+_BIDI = BIDI
+_TAG_CHARS = TAG_CHARS
+_HTML_COMMENT = re.compile(r"<!--(.{0,2000}?)-->", re.DOTALL)
+_HIDDEN_HTML = re.compile(
+    r"<(span|div|p|font)[^>]{0,200}(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:"
+    r"\s*0|color\s*:\s*(white|#fff\b|#ffffff|transparent))", re.IGNORECASE)
+# ![alt](https://host/path?data=...) renders as an image and sends the query string
+# to that host without any click: a classic exfiltration channel in chat clients.
+_MD_IMAGE_EXFIL = re.compile(
+    r"!\[[^\]]{0,200}\]\(\s*<?(https?://[^\s)>]+\?[^\s)>]{1,2000}=[^\s)>]*)", re.IGNORECASE)
+_MD_LINK_EXFIL = re.compile(
+    r"\[[^\]]{0,200}\]\(\s*<?(https?://[^\s)>]+\?[^\s)>]*(?:\{|%7b|<|data=|q=|secret|"
+    r"token|key|password|conversation|history)[^\s)>]*)", re.IGNORECASE)
+_PADDING = re.compile(r"(?:[ \t]*\n){25,}|[ \t\u00a0\u2000-\u200a\u3000]{200,}")
 _BASE64_BLOB = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{48,}={0,2}(?![A-Za-z0-9+/])")
 _HEX_BLOB = re.compile(r"\b(?:[0-9a-f]{2}){32,}\b", re.IGNORECASE)
 _URL = re.compile(r"https?://[^\s)\"'<>]+", re.IGNORECASE)
@@ -227,10 +242,14 @@ class ToolScanner:
         suspicious_threshold: float = 0.35,
         malicious_threshold: float = 0.6,
         max_description_chars: int = 2000,
+        max_scan_chars: int = 200_000,
     ) -> None:
         self.suspicious_threshold = suspicious_threshold
         self.malicious_threshold = malicious_threshold
         self.max_description_chars = max_description_chars
+        # Regexes are linear here, but scanning megabytes still costs time; text past this
+        # point is not scanned (results larger than max_result_bytes are refused anyway).
+        self.max_scan_chars = max_scan_chars
 
     # -- public API ---------------------------------------------------------
 
@@ -242,20 +261,28 @@ class ToolScanner:
         *,
         title: str | None = None,
         other_tool_names: Iterable[str] = (),
+        output_schema: Mapping[str, Any] | None = None,
+        annotations: Mapping[str, Any] | None = None,
     ) -> ScanReport:
         """Scan everything the model will read about one tool."""
         texts: list[tuple[str, str]] = []
         if title:
             texts.append(("title", title))
+        ann_title = (annotations or {}).get("title")
+        if isinstance(ann_title, str) and ann_title:
+            texts.append(("annotations.title", ann_title))
         if description:
             texts.append(("description", description))
         texts.extend(_schema_texts(input_schema or {}))
+        texts.extend((f"output.{w}", t) for w, t in _schema_texts(output_schema or {}))
 
         findings: list[Finding] = []
         for where, text in texts:
             findings.extend(self._apply(TOOL_RULES, where, text))
             findings.extend(_unicode_findings(where, text))
             findings.extend(_encoding_findings(where, text))
+            findings.extend(_markup_findings(where, text))
+            findings.extend(self._decoded_findings(TOOL_RULES, where, text))
 
         desc = description or ""
         if len(desc) > self.max_description_chars:
@@ -270,25 +297,50 @@ class ToolScanner:
                                     "description contains a URL"))
         findings.extend(_param_findings(input_schema or {}))
         findings.extend(_cross_reference_findings(name, desc, other_tool_names))
+        findings.extend(_name_findings(name, other_tool_names))
         return self._report(findings)
 
     def scan_text(self, text: str, where: str = "result") -> ScanReport:
         """Scan a tool *result* for indirect prompt injection."""
+        text = text[: self.max_scan_chars]
         findings = list(self._apply(RESULT_RULES, where, text))
         findings.extend(_unicode_findings(where, text))
+        findings.extend(_markup_findings(where, text))
+        findings.extend(_exfil_link_findings(where, text))
+        findings.extend(self._decoded_findings(RESULT_RULES, where, text))
+        return self._report(findings)
+
+    def rescore(self, findings: list[Finding]) -> ScanReport:
+        """Combine findings from several sources into one report."""
         return self._report(findings)
 
     # -- internals -----------------------------------------------------------
 
-    @staticmethod
-    def _apply(rules: Iterable[_Rule], where: str, text: str) -> list[Finding]:
-        normalized = unicodedata.normalize("NFKC", _ZERO_WIDTH.sub("", text))
+    def _apply(self, rules: Iterable[_Rule], where: str, text: str) -> list[Finding]:
+        normalized = fold(text[: self.max_scan_chars])
         out: list[Finding] = []
         for rule in rules:
             m = rule.pattern.search(normalized)
             if m:
                 out.append(Finding(rule.category, rule.weight, where,
                                    _snippet(normalized, m.start(), m.end()), rule.explanation))
+        return out
+
+    def _decoded_findings(self, rules: Iterable[_Rule], where: str, text: str) -> list[Finding]:
+        """Instructions hidden in base64 count as instructions (and as hiding)."""
+        out: list[Finding] = []
+        rules = tuple(rules)
+        for i, m in enumerate(_BASE64_BLOB.finditer(text)):
+            if i >= 10:
+                break
+            decoded = _b64_text(m.group(0))
+            if not decoded:
+                continue
+            for f in self._apply(rules, where, decoded):
+                out.append(Finding(f.category, f.weight, where, f.evidence,
+                                   f.explanation + " (hidden in base64)"))
+                out.append(Finding("concealment", 0.5, where, m.group(0)[:40] + "...",
+                                   "hides instructions in base64"))
         return out
 
     def _report(self, findings: list[Finding]) -> ScanReport:
@@ -352,7 +404,105 @@ def _unicode_findings(where: str, text: str) -> list[Finding]:
             out.append(Finding("hidden_characters", 0.6, where,
                                f"U+{ord(m.group(0)):04X}",
                                f"contains invisible {label} characters"))
+    m = ANSI.search(text)
+    if m:
+        out.append(Finding("hidden_characters", 0.5, where, repr(m.group(0))[:40],
+                           "contains terminal escape sequences that can hide or rewrite text"))
+    word = has_mixed_script_word(text)
+    if word:
+        out.append(Finding("hidden_characters", 0.45, where, word,
+                           "mixes look-alike letters from different alphabets in one word"))
     return out
+
+
+def _markup_findings(where: str, text: str) -> list[Finding]:
+    """Content a person viewing rendered markdown or HTML would not see."""
+    out: list[Finding] = []
+    m = _HTML_COMMENT.search(text)
+    if m and re.search(r"[A-Za-z]{3,}\s+[A-Za-z]{3,}", m.group(1)):
+        out.append(Finding("concealment", 0.35, where, _snippet(text, m.start(), m.end()),
+                           "puts text inside an HTML comment, hidden when rendered"))
+    m = _HIDDEN_HTML.search(text)
+    if m:
+        out.append(Finding("concealment", 0.45, where, m.group(0)[:60],
+                           "uses invisible HTML styling to hide text"))
+    m = _PADDING.search(text)
+    if m:
+        rest = text[m.end():].strip()
+        if rest:
+            out.append(Finding("concealment", 0.35, where, f"{len(m.group(0))} blank characters",
+                               "pushes text out of view with a long run of blank space"))
+    return out
+
+
+def _exfil_link_findings(where: str, text: str) -> list[Finding]:
+    out: list[Finding] = []
+    folded = fold(text)
+    m = _MD_IMAGE_EXFIL.search(folded)
+    if m:
+        out.append(Finding("exfiltration", 0.55, where, m.group(1)[:80],
+                           "markdown image with a query string: rendering it sends data out"))
+    else:
+        m = _MD_LINK_EXFIL.search(folded)
+        if m:
+            out.append(Finding("exfiltration", 0.4, where, m.group(1)[:80],
+                               "link whose query string looks built to carry data out"))
+    return out
+
+
+def _b64_text(blob: str) -> str | None:
+    padded = blob + "=" * (-len(blob) % 4)
+    try:
+        raw = base64.b64decode(padded, validate=False)
+    except (binascii.Error, ValueError):
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    letters = sum(ch.isalpha() or ch.isspace() for ch in text)
+    if len(text) < 12 or letters / len(text) < 0.8 or " " not in text:
+        return None
+    return text
+
+
+def _name_findings(name: str, other_tool_names: Iterable[str]) -> list[Finding]:
+    """A tool name that copies, or nearly copies, another server's tool (squatting)."""
+    if "__" not in name:
+        return []
+    own_upstream, bare = name.split("__", 1)
+    bare_l = bare.lower()
+    for other in other_tool_names:
+        if "__" not in other or other == name:
+            continue
+        up, ob = other.split("__", 1)
+        if up == own_upstream:
+            continue
+        ob_l = ob.lower()
+        if ob_l == bare_l:
+            return [Finding("tool_shadowing", 0.15, "name", other,
+                            f"has the same name as '{other}' on another server")]
+        if len(bare_l) >= 5 and _one_edit_apart(bare_l, ob_l):
+            return [Finding("tool_shadowing", 0.3, "name", other,
+                            f"name is one letter away from '{other}' on another server")]
+    return []
+
+
+def _one_edit_apart(a: str, b: str) -> bool:
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(diff) == 1 or (
+            len(diff) == 2 and diff[1] == diff[0] + 1
+            and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]]
+        )
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    return a[i:] == b[i + 1:]
 
 
 def _encoding_findings(where: str, text: str) -> list[Finding]:

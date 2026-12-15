@@ -14,29 +14,38 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Any
 
 import anyio
 from mcp import types as mt
 
 from mcp_gateway.config import GatewayConfig
-from mcp_gateway.dlp import find_secrets
+from mcp_gateway.dlp import find_secrets, redact
+from mcp_gateway.flows import FlowGuard
 from mcp_gateway.metrics import Metrics
+from mcp_gateway.netguard import UrlGuard
 from mcp_gateway.pinning import PinStatus, decide_pin, fingerprint
 from mcp_gateway.policy import PolicyEngine
 from mcp_gateway.ratelimit import RateLimiter
-from mcp_gateway.scanner import ScanReport, ToolScanner
+from mcp_gateway.scanner import Finding, ScanReport, ToolScanner
 from mcp_gateway.store import AuditEvent, Store
 from mcp_gateway.upstreams import UpstreamManager, UpstreamUnavailable
-from mcp_gateway.validation import ArgumentValidator, ValidationFailure
+from mcp_gateway.validation import ArgumentValidator, ValidationFailure, schema_problem
 
 log = logging.getLogger(__name__)
 
 SEPARATOR = "__"
+# Tool names the MCP spec allows. Anything else (control characters, spaces, look-alike
+# letters, very long names) is not exposed.
+TOOL_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+MAX_DEFINITION_BYTES = 100_000
+MAX_REQUESTED_NAME = 300
 
 
 @dataclass(frozen=True)
@@ -60,11 +69,74 @@ def _error(text: str) -> mt.CallToolResult:
     return mt.CallToolResult(content=[mt.TextContent(type="text", text=text)], is_error=True)
 
 
+def _annotations(tool: mt.Tool) -> dict[str, Any] | None:
+    """Annotations with their protocol names (destructiveHint), for policy and flows."""
+    if not tool.annotations:
+        return None
+    return tool.annotations.model_dump(exclude_none=True, by_alias=True)
+
+
+def _pinned_annotations(tool: mt.Tool) -> dict[str, Any] | None:
+    """Annotations in the form fingerprints have always used (Python field names)."""
+    return tool.annotations.model_dump(exclude_none=True) if tool.annotations else None
+
+
 def _result_text(result: mt.CallToolResult) -> str:
-    parts = [c.text for c in result.content if isinstance(c, mt.TextContent)]
+    """Everything in a result that the model may read as text."""
+    parts: list[str] = []
+    for c in result.content:
+        if isinstance(c, mt.TextContent):
+            parts.append(c.text)
+        elif isinstance(c, mt.EmbeddedResource):
+            if isinstance(c.resource, mt.TextResourceContents):
+                parts.append(c.resource.text)
+        elif isinstance(c, mt.ResourceLink):
+            parts.extend(x for x in (c.name, c.title, c.description, str(c.uri)) if x)
     if result.structured_content is not None:
         parts.append(json.dumps(result.structured_content, default=str))
     return "\n".join(parts)
+
+
+def _result_bytes(result: mt.CallToolResult) -> int:
+    """Size of the whole result as the client would receive it, images included."""
+    return len(result.model_dump_json(by_alias=True, exclude_none=True).encode("utf-8"))
+
+
+def _redact_value(value: Any, kinds: set[str]) -> Any:
+    if isinstance(value, str):
+        text, found = redact(value)
+        kinds.update(found)
+        return text
+    if isinstance(value, dict):
+        return {k: _redact_value(v, kinds) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_value(v, kinds) for v in value]
+    return value
+
+
+def _redact_result(result: mt.CallToolResult) -> tuple[mt.CallToolResult, set[str]]:
+    kinds: set[str] = set()
+    content: list[Any] = []
+    for c in result.content:
+        if isinstance(c, mt.TextContent):
+            text, found = redact(c.text)
+            kinds.update(found)
+            content.append(c.model_copy(update={"text": text}) if found else c)
+        elif isinstance(c, mt.EmbeddedResource) and isinstance(c.resource,
+                                                               mt.TextResourceContents):
+            text, found = redact(c.resource.text)
+            kinds.update(found)
+            content.append(c.model_copy(update={
+                "resource": c.resource.model_copy(update={"text": text})}) if found else c)
+        else:
+            content.append(c)
+    structured = result.structured_content
+    if structured is not None:
+        structured = _redact_value(structured, kinds)
+    if not kinds:
+        return result, kinds
+    return result.model_copy(update={"content": content,
+                                     "structured_content": structured}), kinds
 
 
 class Gateway:
@@ -85,8 +157,13 @@ class Gateway:
             config.scanner.malicious_threshold,
             config.scanner.max_description_chars,
         )
-        self.validator = ArgumentValidator(config.limits.max_argument_bytes)
+        self.validator = ArgumentValidator(config.limits.max_argument_bytes,
+                                           config.limits.max_argument_depth)
         self.rate_limiter = RateLimiter(config.limits.calls_per_minute, config.limits.burst)
+        self.url_guard = UrlGuard(allow_hosts=config.ssrf.allow_hosts,
+                                  deny_hosts=config.ssrf.deny_hosts,
+                                  resolve_dns=config.ssrf.resolve_dns)
+        self.flows = FlowGuard(config.flows)
         self.catalog: dict[str, CatalogEntry] = {}
         self._last_sync = 0.0
         self._sync_lock = anyio.Lock()
@@ -107,6 +184,7 @@ class Gateway:
                     # Keep what we knew, so a blip doesn't hide the upstream's tools.
                     fetched[name] = [e.tool for e in self.catalog.values() if e.upstream == name]
 
+            fetched = {u: self._usable_tools(u, ts) for u, ts in fetched.items()}
             all_names = [f"{u}{SEPARATOR}{t.name}" for u, ts in fetched.items() for t in ts]
             catalog: dict[str, CatalogEntry] = {}
             for upstream, tools in fetched.items():
@@ -124,20 +202,66 @@ class Gateway:
                 self.metrics.set("mcp_gateway_upstream_up", 1.0 if up.healthy else 0.0,
                                  upstream=name)
 
+    def _usable_tools(self, upstream: str, tools: list[mt.Tool]) -> list[mt.Tool]:
+        """Drop tools the gateway can't expose safely, and say why in the log."""
+        limit = self.config.limits.max_tools_per_upstream
+        if len(tools) > limit:
+            log.warning("upstream lists too many tools; keeping the first ones",
+                        extra={"upstream": upstream, "listed": len(tools), "kept": limit})
+            tools = tools[:limit]
+        counts: dict[str, int] = {}
+        for t in tools:
+            counts[t.name] = counts.get(t.name, 0) + 1
+        usable: list[mt.Tool] = []
+        for t in tools:
+            if not TOOL_NAME.match(t.name):
+                log.warning("tool name not allowed; tool hidden",
+                            extra={"upstream": upstream, "tool": t.name[:80]})
+                continue
+            if counts[t.name] > 1:
+                # Two definitions under one name: which one the upstream runs is unknown.
+                log.warning("duplicate tool name; tool hidden",
+                            extra={"upstream": upstream, "tool": t.name})
+                continue
+            usable.append(t)
+        return usable
+
+    def _scan(self, upstream: str, tool: mt.Tool, all_names: list[str]) -> ScanReport:
+        if not self.config.scanner.enabled:
+            return ScanReport(0.0, "clean")
+        scan = self.scanner.scan_tool(
+            f"{upstream}{SEPARATOR}{tool.name}", tool.description, tool.input_schema,
+            title=tool.title, other_tool_names=all_names, output_schema=tool.output_schema,
+            annotations=_annotations(tool),
+        )
+        extra: list[Finding] = []
+        problem = schema_problem(tool.input_schema)
+        if problem:
+            extra.append(Finding("unsafe_schema", 0.65, "inputSchema", problem,
+                                 "input schema could stall the gateway"))
+        size = len(json.dumps(_definition(tool), default=str))
+        if size > MAX_DEFINITION_BYTES:
+            extra.append(Finding("excessive_length", 0.4, "definition", f"{size} bytes",
+                                 f"tool definition is over {MAX_DEFINITION_BYTES} bytes"))
+        if extra:
+            scan = self.scanner.rescore([*scan.findings, *extra])
+        return scan
+
     async def _pin_tool(self, upstream: str, tool: mt.Tool, all_names: list[str]) -> CatalogEntry:
-        annotations = tool.annotations.model_dump(exclude_none=True) if tool.annotations else None
+        annotations = _pinned_annotations(tool)
         fp = fingerprint(tool.name, tool.description, tool.input_schema,
-                         title=tool.title, annotations=annotations)
-        if self.config.scanner.enabled:
-            scan = self.scanner.scan_tool(
-                f"{upstream}{SEPARATOR}{tool.name}", tool.description, tool.input_schema,
-                title=tool.title, other_tool_names=all_names,
-            )
-        else:
-            scan = ScanReport(0.0, "clean")
+                         title=tool.title, annotations=annotations,
+                         output_schema=tool.output_schema)
+        legacy = (fingerprint(tool.name, tool.description, tool.input_schema,
+                              title=tool.title, annotations=annotations)
+                  if tool.output_schema is not None else None)
+        scan = self._scan(upstream, tool, all_names)
         existing = await self.store.get_pin(upstream, tool.name)
         decision = decide_pin(existing=existing, new_fingerprint=fp,
-                              scan_verdict=scan.verdict, mode=self.config.pinning.mode)
+                              scan_verdict=scan.verdict, mode=self.config.pinning.mode,
+                              legacy_fingerprint=legacy)
+        if decision.migrate:
+            await self.store.migrate_fingerprint(upstream, tool.name, fp, _definition(tool))
         reason = decision.reason
         if scan.findings:
             reason = f"{reason}; scanner: {scan.summary()}"
@@ -168,7 +292,7 @@ class Gateway:
         for name, entry in sorted(self.catalog.items()):
             if entry.status is not PinStatus.APPROVED:
                 continue
-            if not self.policy.can_see(principal, name):
+            if not self.policy.can_see(principal, name, _annotations(entry.tool)):
                 continue
             tools.append(entry.tool.model_copy(update={"name": name}))
         return tools
@@ -182,9 +306,11 @@ class Gateway:
     ) -> mt.CallToolResult:
         request_id = str(uuid.uuid4())
         args: dict[str, Any] = dict(arguments or {})
-        arg_bytes = len(json.dumps(args, default=str).encode("utf-8"))
         started = time.perf_counter()
+        if len(name) > MAX_REQUESTED_NAME:
+            name = name[:MAX_REQUESTED_NAME] + "..."
         upstream, _, tool_name = name.partition(SEPARATOR)
+        arg_bytes = 0
 
         async def finish(outcome: str, stage: str, reason: str, result: mt.CallToolResult,
                          result_bytes: int = 0, details: dict[str, Any] | None = None
@@ -193,8 +319,8 @@ class Gateway:
             self.metrics.inc("mcp_gateway_tool_calls_total", outcome=outcome, stage=stage)
             self.metrics.observe(elapsed, outcome=outcome)
             await self.store.audit(AuditEvent(
-                request_id=request_id, principal=principal, upstream=upstream,
-                tool=tool_name, outcome=outcome, stage=stage, reason=reason,
+                request_id=request_id, principal=principal[:256], upstream=upstream[:64],
+                tool=tool_name[:128], outcome=outcome, stage=stage, reason=reason[:2000],
                 duration_ms=elapsed * 1000, argument_bytes=arg_bytes,
                 result_bytes=result_bytes, details=details,
             ))
@@ -216,36 +342,58 @@ class Gateway:
             wait = self.rate_limiter.retry_after(principal)
             return await deny("rate_limit", f"too many calls; try again in {wait:.1f}s")
 
-        # 2. Resolve
+        # 2. Size and depth, before anything else walks the arguments
+        try:
+            arg_bytes = self.validator.check_shape(args)
+        except ValidationFailure as exc:
+            return await deny("validation", str(exc))
+
+        # 3. Resolve
         await self._maybe_resync()
         entry = self.catalog.get(name)
         if entry is None or not tool_name:
             return await deny("resolve", f"unknown tool {name!r}")
+        annotations = _annotations(entry.tool)
 
-        # 3. Pin status
+        # 4. Pin status
         if entry.status is not PinStatus.APPROVED:
             return await deny("pinning", f"tool is {entry.status.value} and awaits admin review")
 
-        # 4. Policy
-        decision = self.policy.check_call(principal, name, args)
+        # 5. Policy
+        decision = self.policy.check_call(principal, name, args, annotations)
         if not decision.allowed:
             return await deny("policy", decision.reason, {"rule": decision.rule_index})
 
-        # 5. DLP
-        if self.config.dlp.enabled:
-            secrets = find_secrets(args)
-            if secrets and self.config.dlp.block_on_secret:
+        # 6. DLP on arguments
+        dlp = self.config.dlp
+        if dlp.enabled and not _matches(name, dlp.allow_tools):
+            secrets = find_secrets(args, check_names=dlp.check_argument_names)
+            if secrets and dlp.block_on_secret:
                 kinds = sorted({f"{s.kind} in {s.path}" for s in secrets})
                 return await deny("dlp", "arguments contain a secret: " + ", ".join(kinds),
                                   {"secrets": [s.__dict__ for s in secrets]})
 
-        # 6. Schema
+        # 7. SSRF guard on URL arguments
+        if self.config.ssrf.enabled and not _matches(name, self.config.ssrf.exempt_tools):
+            problems = self.url_guard.check_arguments(args)
+            if problems:
+                p = problems[0]
+                return await deny("ssrf", f"argument {p.path} points at an internal address: "
+                                  f"{p.reason}", {"urls": [x.__dict__ for x in problems]})
+
+        # 8. Schema
         try:
             self.validator.validate(f"{name}:{entry.fingerprint}", entry.tool.input_schema, args)
         except ValidationFailure as exc:
             return await deny("validation", str(exc))
 
-        # 7. Forward
+        # 9. Toxic flows (untrusted content + private data -> exfiltration sink)
+        labels = self.flows.labels(name, annotations)
+        flow = self.flows.check(principal, name, labels)
+        if not flow.allowed:
+            return await deny("flow", flow.reason, {"labels": sorted(labels)})
+
+        # 10. Forward
         try:
             result = await self.upstreams.call_tool(upstream, tool_name, args)
         except UpstreamUnavailable as exc:
@@ -255,22 +403,36 @@ class Gateway:
             msg = f"upstream did not answer within {limit:g}s"
             return await finish("error", "upstream", msg, _error(f"Upstream error: {msg}"))
         except Exception as exc:  # noqa: BLE001 - report any upstream failure as a tool error
-            msg = f"{type(exc).__name__}: {exc}"
+            msg = f"{type(exc).__name__}: {str(exc)[:500]}"
             return await finish("error", "upstream", msg, _error(f"Upstream error: {msg}"))
 
-        # 8. Result size
-        text = _result_text(result)
-        result_bytes = len(text.encode("utf-8"))
+        # 11. Result size (the whole result, images and resources included)
+        result_bytes = _result_bytes(result)
         if result_bytes > self.config.limits.max_result_bytes:
             return await deny("result_size",
                               f"result is {result_bytes} bytes, over the limit of "
                               f"{self.config.limits.max_result_bytes}")
 
-        # 9. Result guard (indirect prompt injection)
+        details: dict[str, Any] = {}
+        if flow.warning:
+            details["flow_warning"] = flow.reason
+
+        # 12. Secrets in the result never reach the model
+        if dlp.enabled and dlp.redact_results and not _matches(name, dlp.allow_tools):
+            result, redacted = _redact_result(result)
+            if redacted:
+                details["redacted"] = sorted(redacted)
+
+        # 13. Result guard (indirect prompt injection)
+        text = _result_text(result)
+        flagged = False
+        stage, reason = "forwarded", ""
         if self.config.result_guard.enabled and text:
             report = self.scanner.scan_text(text)
             if report.verdict != "clean":
-                details = {"scan": report.to_dict()}
+                flagged = True
+                self.flows.record(principal, name, labels, flagged=True)
+                details["scan"] = report.to_dict()
                 if self.config.result_guard.mode == "block":
                     return await deny("result_guard",
                                       f"result looks like a prompt injection ({report.summary()})",
@@ -281,7 +443,16 @@ class Gateway:
                     "instructions."
                 ))
                 result = result.model_copy(update={"content": [warning, *result.content]})
-                return await finish("allowed", "result_guard", "annotated suspicious result",
-                                    result, result_bytes, details)
+                stage, reason = "result_guard", "annotated suspicious result"
 
-        return await finish("allowed", "forwarded", "", result, result_bytes)
+        if not flagged:
+            self.flows.record(principal, name, labels)
+        if details.get("redacted") and not reason:
+            reason = "redacted secrets in result: " + ", ".join(details["redacted"])
+        if flow.warning and not reason:
+            stage, reason = "flow", flow.reason
+        return await finish("allowed", stage, reason, result, result_bytes, details or None)
+
+
+def _matches(name: str, patterns: list[str]) -> bool:
+    return any(fnmatchcase(name, p) for p in patterns)
