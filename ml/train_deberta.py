@@ -176,6 +176,53 @@ def metrics(pred: list[int], labels: list[int]) -> dict[str, Any]:
             "fpr": round(fp / neg, 4) if neg else None, "positives": pos, "negatives": neg}
 
 
+def int8_scores(path: Path, enc: Any, idx: list[int], batch: int = 32) -> dict[int, float]:
+    import numpy as np  # noqa: PLC0415
+    import onnxruntime  # noqa: PLC0415
+
+    session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    order = sorted(idx, key=lambda i: len(enc["input_ids"][i]))
+    out: dict[int, float] = {}
+    for start in range(0, len(order), batch):
+        part = order[start:start + batch]
+        width = max(len(enc["input_ids"][i]) for i in part)
+        ids = np.zeros((len(part), width), dtype=np.int64)
+        mask = np.zeros((len(part), width), dtype=np.int64)
+        for row, i in enumerate(part):
+            seq = enc["input_ids"][i]
+            ids[row, :len(seq)] = seq
+            mask[row, :len(seq)] = 1
+        logits = session.run(None, {"input_ids": ids, "attention_mask": mask})[0]
+        z = logits - logits.max(axis=1, keepdims=True)
+        probs = np.exp(z[:, -1]) / np.exp(z).sum(axis=1)
+        out.update(zip(part, probs.tolist(), strict=True))
+    return out
+
+
+def calibrate_int8(out: Path, data: dict[str, list[dict[str, Any]]], enc: dict[str, Any],
+                   labels: dict[str, list[int]], rows: int,
+                   seed: int) -> tuple[dict[str, float], dict[str, Any]]:
+    rng = random.Random(seed)
+    path = out / "model.int8.onnx"
+    sample = {}
+    for split in ("dev", "test"):
+        idx = list(range(len(labels[split])))
+        rng.shuffle(idx)
+        sample[split] = sorted(idx[:rows])
+    dev = int8_scores(path, enc["dev"], sample["dev"])
+    test = int8_scores(path, enc["test"], sample["test"])
+    thresholds: dict[str, float] = {}
+    checked: dict[str, Any] = {}
+    for kind in ("tool", "result"):
+        d = [i for i in sample["dev"] if data["dev"][i]["kind"] == kind]
+        thresholds[kind] = threshold_at([dev[i] for i in d], [labels["dev"][i] for i in d],
+                                        0.01)
+        t = [i for i in sample["test"] if data["test"][i]["kind"] == kind]
+        checked[kind] = metrics([int(test[i] >= thresholds[kind]) for i in t],
+                                [labels["test"][i] for i in t])
+    return thresholds, checked
+
+
 def export_onnx(model: Any, tokenizer: Any, out: Path, max_length: int) -> None:
     import torch  # noqa: PLC0415
     from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: PLC0415
@@ -207,6 +254,10 @@ def main() -> int:
     ap.add_argument("--max-length", type=int, default=256)
     ap.add_argument("--limit", type=int, default=0, help="rows per split, for a quick try")
     ap.add_argument("--seed", type=int, default=13)
+    ap.add_argument("--no-amp", action="store_true",
+                    help="train in full precision (slower; use if the loss turns into nan)")
+    ap.add_argument("--calibration-rows", type=int, default=6000,
+                    help="dev and test rows re-scored with the int8 model after export")
     args = ap.parse_args()
 
     import torch  # noqa: PLC0415
@@ -246,7 +297,8 @@ def main() -> int:
     optimiser = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     steps = args.epochs * math.ceil(len(labels["train"]) / args.batch)
     schedule = get_linear_schedule_with_warmup(optimiser, int(0.06 * steps), steps)
-    scaler = torch.amp.GradScaler(enabled=device == "cuda")
+    amp = device == "cuda" and not args.no_amp
+    scaler = torch.amp.GradScaler(enabled=amp)
 
     best_recall, best_state = -1.0, None
     for epoch in range(args.epochs):
@@ -254,9 +306,11 @@ def main() -> int:
         started, seen = time.time(), 0
         for _, ids, mask, y in batches(enc["train"], labels["train"], args.batch, True,
                                        args.seed + epoch):
-            with torch.autocast(device_type=device, enabled=device == "cuda"):
+            with torch.autocast(device_type=device, enabled=amp):
                 logits = model(input_ids=ids.to(device), attention_mask=mask.to(device)).logits
                 loss = loss_fn(logits.float(), y.to(device))
+            if not torch.isfinite(loss):
+                raise SystemExit("loss is not a number: run again with --no-amp")
             optimiser.zero_grad()
             scaler.scale(loss).backward()
             scaler.unscale_(optimiser)
@@ -300,6 +354,13 @@ def main() -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     export_onnx(model, tokenizer, args.out, args.max_length)
+    # The gateway runs the int8 model, whose scores differ a little from the float model's:
+    # pick the shipped thresholds again with it, on dev, and check it on a test sample.
+    report["float_thresholds"] = thresholds
+    thresholds, report["int8_test_sample"] = calibrate_int8(
+        args.out, data, enc, labels, args.calibration_rows, args.seed)
+    report["thresholds"] = thresholds
+    print("int8 model, test sample:", json.dumps(report["int8_test_sample"]), flush=True)
     (args.out / "gateway.json").write_text(json.dumps({
         "format": "mcp-gateway-onnx/1", "kind_markers": MARKERS, "thresholds": thresholds,
         "max_length": args.max_length, "base": args.base}, indent=1) + "\n")

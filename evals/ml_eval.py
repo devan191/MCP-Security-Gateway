@@ -204,8 +204,10 @@ def main() -> int:
     model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else "builtin"
     results = run(offline, model)
     if model != "builtin":
-        print(json.dumps(results, indent=2))
+        out = Path(model) / "eval.json"
+        out.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         print("\n".join(section(results)))
+        print(f"full numbers: {out}")
         return 0
     RESULTS_DIR.mkdir(exist_ok=True)
     (RESULTS_DIR / "ml.json").write_text(json.dumps(results, indent=2) + "\n",
