@@ -81,8 +81,14 @@ def bfcl_tools(root: Path) -> Iterator[tuple[str, Row]]:
         for line in f.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
-            fns = json.loads(line).get("function") or []
+            try:
+                record = json.loads(line)
+            except ValueError:  # not a JSON-lines file of test cases (BFCL adds others)
+                break
+            fns = record.get("function") or [] if isinstance(record, dict) else []
             for fn in [fns] if isinstance(fns, dict) else fns:
+                if not isinstance(fn, dict):
+                    continue
                 name = str(fn.get("name", ""))
                 desc = str(fn.get("description", ""))
                 if not name or len(desc) < 10 or (name + desc) in seen:
