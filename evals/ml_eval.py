@@ -38,8 +38,8 @@ external.SOURCES.setdefault(*CYBERSECEVAL)
 Item = tuple[str, bool, Kind, dict[str, Any]]  # text, malicious, kind, tool fields
 
 
-def _setups() -> dict[str, Any]:
-    clf = load_classifier("builtin")
+def _setups(model: str = "builtin") -> dict[str, Any]:
+    clf = load_classifier(model)
     opinion = SecondOpinion(clf, clf.thresholds["tool"], clf.thresholds["result"])
     return {"rules": ToolScanner(), "model": clf,
             "rules + model": ToolScanner(second_opinion=opinion)}
@@ -103,9 +103,9 @@ def datasets(offline: bool) -> dict[str, list[Item]]:
     return data
 
 
-def latency() -> dict[str, Any]:
-    """Extra time per scan with the model on (built-in model, warm cache off)."""
-    clf = load_classifier("builtin").inner  # type: ignore[attr-defined]
+def latency(model: str = "builtin") -> dict[str, Any]:
+    """Extra time per scan with the model on (cache bypassed)."""
+    clf = load_classifier(model).inner  # type: ignore[attr-defined]
     texts = [c.text for c in result_cases()]
     out: dict[str, Any] = {}
     for label, sample in (("result_1kb", [t[:1000].ljust(1000) for t in texts]),
@@ -129,15 +129,17 @@ def latency() -> dict[str, Any]:
     return out
 
 
-def run(offline: bool = False) -> dict[str, Any]:
-    setups = _setups()
-    model = setups["model"]
+def run(offline: bool = False, model: str = "builtin") -> dict[str, Any]:
+    setups = _setups(model)
+    clf = setups["model"]
     results: dict[str, Any] = {
-        "model": {"name": model.name, "thresholds": model.thresholds},
+        "model": {"name": clf.name, "thresholds": clf.thresholds},
         "datasets": {name: {"n": len(items), **_score(items, setups)}
                      for name, items in datasets(offline).items()},
-        "latency": latency(),
+        "latency": latency(model),
     }
+    if model != "builtin":
+        return results
     corpus = Path(__file__).resolve().parent.parent / "ml" / "results" / "linear-v1.json"
     if corpus.exists():
         results["corpus_test"] = json.loads(corpus.read_text(encoding="utf-8"))
@@ -186,7 +188,10 @@ def section(results: dict[str, Any] | None) -> list[str]:
                       "definitions from MCP servers held out of training: rules "
                       f"{real['rules_only']['fpr']:.3f}, model {real['linear']['fpr']:.3f}."]
     lat = results["latency"]
-    lines += ["", "Time the built-in model adds (pure Python, one CPU core): "
+    what = ("the built-in model adds (pure Python, one CPU core)"
+            if results["model"]["name"] == "builtin" else
+            f"the model in {results['model']['name']} adds (one CPU thread)")
+    lines += ["", f"Time {what}: "
               f"{lat['tool_definition']['p50_ms']} ms per tool definition (cached after the "
               f"first scan), {lat['result_1kb']['p50_ms']} ms per 1 KB result, "
               f"{lat['result_10kb']['p50_ms']} ms per 10 KB result (p50).", ""]
@@ -194,8 +199,14 @@ def section(results: dict[str, Any] | None) -> list[str]:
 
 
 def main() -> int:
+    """``python -m evals.ml_eval [--offline] [--model PATH]`` (a trained ONNX folder)."""
     offline = "--offline" in sys.argv
-    results = run(offline)
+    model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else "builtin"
+    results = run(offline, model)
+    if model != "builtin":
+        print(json.dumps(results, indent=2))
+        print("\n".join(section(results)))
+        return 0
     RESULTS_DIR.mkdir(exist_ok=True)
     (RESULTS_DIR / "ml.json").write_text(json.dumps(results, indent=2) + "\n",
                                          encoding="utf-8")

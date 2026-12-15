@@ -58,6 +58,8 @@ SOURCES: list[Source] = [
            "dev half for training, test half for testing"),
     Source("Hand-written poisoning families", "ml/payloads.py", "MIT (this repo)", "train",
            "payloads in real tool definitions; split by template, 3 families test-only"),
+    Source("Hand-written hard negatives", "ml/hard_negatives.py", "MIT (this repo)", "train",
+           "benign mail, receipts and notices that use attack-like words; split by template"),
     Source("InjecAgent", "github.com/uiuc-kang-lab/InjecAgent", "none stated", "eval",
            "held-out benchmark only, fetched at run time"),
     Source("BIPIA", "github.com/microsoft/BIPIA", "MIT (code); contexts vary", "eval",

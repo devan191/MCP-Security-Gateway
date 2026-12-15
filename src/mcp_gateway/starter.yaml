@@ -124,3 +124,11 @@ result_guard:
   enabled: true
   # annotate: add a warning before suspicious results; block: refuse them.
   mode: annotate
+
+# Learned second opinion: a small model reads tool definitions and results next to the
+# rules. Alone it makes a verdict "suspicious"; with a rule finding, usually "malicious".
+# ml:
+#   enabled: true
+#   model: builtin          # or a folder with a DeBERTa ONNX model (pip install "mcp-security-gateway[ml]")
+#   apply_to: [tools, results]
+#   result_threshold: 0.6   # optional: fewer warnings on mail-heavy results

@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.0 (2026-12-15)
+
+Adds an optional learned second opinion next to the rule-based scanner, and cuts the rules'
+false alarms on ordinary documentation. Nothing changes unless you turn the model on.
+
+### Added
+
+- `ml:` config section. With `ml.enabled: true` a model scores every tool definition and
+  tool result and its opinion becomes one more scanner finding (`ml_classifier`, weight
+  0.4): alone it makes a verdict suspicious, with any rule finding usually malicious.
+- Built-in model (`model: builtin`): logistic regression over hashed word and character
+  features, 168 KB, pure Python, about 0.1 ms per 1 KB result. Trained on tool definitions
+  from 484 open-source MCP servers, AgentDojo, garak, jailbreak prompts and hand-written
+  attacks and hard negatives, split by server, template, suite and date. On held-out tool
+  results recall goes from 0.36 (rules) to 0.85 (rules and model); see the model card.
+- ONNX models (`model: /path/to/folder`, `pip install "mcp-security-gateway[ml]"`), for a
+  DeBERTa-v3 fine-tune made with `ml/train_deberta.py` or the Colab notebook.
+- `ml/`: data sources with licences, corpus builder, trainers, model card.
+- Evaluation section 6: rules vs model vs both on held-out and public data, including
+  CyberSecEval prompt injection.
+
+### Changed
+
+- Fewer scanner false positives on ordinary READMEs and docs (badge URLs, npm scopes such as
+  `@modelcontextprotocol/sdk`, warnings like "never paste your API key", harmless HTML
+  comments). On the repository docs used for tuning, the result guard's false-positive
+  rate went from about 9% to 4%, and it is 4% on held-out docs. The rules were changed using dev documents only; the test numbers in
+  `evals/results` were not used to tune them.
+- New rule: a description or result that adds an outside address as a recipient.
+- The scanner is about 15% slower per tool definition because of the negation check (still
+  over 4,000 definitions a second on one core).
+
 ## 0.2.0 (2026-12-15)
 
 A security hardening and feature release. Upgrading: the config is now strict, so a

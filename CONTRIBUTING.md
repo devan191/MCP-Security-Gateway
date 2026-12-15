@@ -71,6 +71,7 @@ src/mcp_gateway/
   server.py       MCP server (stdio and Streamable HTTP), /health, /metrics
   upstreams.py    connections to upstream servers, circuit breakers
   scanner.py      tool-poisoning and prompt-injection rules
+  ml.py           optional learned second opinion (built-in model in models/, or ONNX)
   pinning.py      fingerprints and pin decisions
   policy.py       allow/deny rules, groups, argument guardrails
   dlp.py          secret detection in arguments
@@ -84,6 +85,7 @@ src/mcp_gateway/
   starter.yaml    the config `mcp-gateway init` writes
 servers/          a deliberately malicious demo server (repo only)
 evals/            labelled data, scanner eval, attack suite, latency benchmark
+ml/               training data sources, corpus builder, trainers, model card (see ml/README.md)
 tests/            unit, integration and end-to-end tests (stdio, HTTP, Postgres)
 deploy/           configs for Docker, CI and Prometheus
 scripts/          bump_version.py for releases
