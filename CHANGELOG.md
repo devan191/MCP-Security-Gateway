@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-12-15)
+
+- The PyPI page now shows only user documentation. Development and release notes moved to
+  `CONTRIBUTING.md` and `RELEASING.md`, and the README links use full GitHub addresses so they
+  work on PyPI.
+
 ## 0.1.0 (2026-12-15)
 
 First release.
