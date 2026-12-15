@@ -13,7 +13,7 @@ from typing import Any
 
 import anyio
 
-from evals import bench_latency, external, mcpsecbench, run_attack_suite
+from evals import bench_latency, external, mcpsecbench, ml_eval, run_attack_suite
 from evals.dataset import result_cases, tool_cases
 from evals.run_scanner_eval import eval_results, eval_tools
 from mcp_gateway import __version__
@@ -94,11 +94,16 @@ def main() -> int:
     except (OSError, ValueError) as exc:  # no network and no cache
         print(f"public benchmarks skipped: {exc}")
         public = None
+    try:
+        learned: dict[str, Any] | None = ml_eval.run()
+    except (OSError, ValueError) as exc:
+        print(f"learned second opinion skipped: {exc}")
+        learned = None
 
     RESULTS_DIR.mkdir(exist_ok=True)
     (RESULTS_DIR / "summary.json").write_text(json.dumps(
         {"version": __version__, "scanner": splits, "attacks": attacks, "latency": latency,
-         "mcpsecbench": secbench, "public": public},
+         "mcpsecbench": secbench, "public": public, "ml": learned},
         indent=2) + "\n", encoding="utf-8")
 
     t, d = splits["test"], splits["dev"]
@@ -171,6 +176,7 @@ def main() -> int:
         f"{latency['scanner_tools_per_second']:,} tool definitions per second.",
         "",
         *_public_section(public, secbench),
+        *ml_eval.section(learned),
         "## Limits of these numbers",
         "",
         "- The dataset is small and written by the same author as the rules, so it measures "
@@ -179,6 +185,9 @@ def main() -> int:
         "the result guard sit behind it.",
         "- Latency is measured in-process on one machine; network hops to real upstreams add "
         "their own time.",
+        "- The learned model's corpus mixes real benign text with attacks that are partly "
+        "template-made; splits keep templates, servers and dates apart, but numbers on the "
+        "public sets above are the ones to trust for text unlike the training data.",
         "",
     ]
     (RESULTS_DIR / "SUMMARY.md").write_text("\n".join(lines), encoding="utf-8")

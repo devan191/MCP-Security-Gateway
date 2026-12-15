@@ -8,6 +8,7 @@
 | `gateway.py` | The core. `sync_tools()` lists, fingerprints, scans and pins every upstream tool. `list_tools()` returns what a principal may see. `call_tool()` runs the pipeline. Knows nothing about transports. |
 | `upstreams.py` | One long-lived `mcp.Client` per upstream (stdio child process, Streamable HTTP, or an in-process server in tests), entered on one `AsyncExitStack`. A failed upstream is logged and left down; the rest keep working. |
 | `scanner.py` | Rule-based detector for tool definitions and tool results. |
+| `ml.py` | Optional learned second opinion: the built-in linear model (pure Python, shipped as `models/linear-v1.json.gz`) or an ONNX model folder; scores are cached by a hash of the text. The scanner adds the model's score as one more finding (`ml_classifier`, weight 0.4), so rules always run first and the verdict stays explainable. With the model on, scans run in a worker thread so the event loop is never blocked. |
 | `pinning.py` | Fingerprints and the pure `decide_pin()` function. |
 | `policy.py` | Allow/deny rules, groups, argument guardrails. |
 | `dlp.py`, `validation.py`, `ratelimit.py` | Secrets in arguments; JSON Schema and size checks; token bucket and circuit breaker. |

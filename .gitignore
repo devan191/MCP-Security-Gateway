@@ -13,3 +13,8 @@ build/
 .coverage
 htmlcov/
 evals/.cache/
+
+# ML training: data and model outputs stay outside git
+ml/.cache/
+ml/out/
+*.onnx

@@ -47,6 +47,10 @@ opens attacks that ordinary API security doesn't cover:
   (Cyrillic `а` for Latin `a`), ANSI escapes, HTML comments, padding, base64, and markdown
   images that leak data in their URL, and flags tool-name squatting across servers. Every
   finding says which rule fired and on what text.
+- **Learned second opinion (optional):** a small model trained on tool definitions from 484
+  real MCP servers and public injection datasets reads every tool and result next to the rules.
+  The built-in model is pure Python and adds about 0.1 ms per 1 KB; a DeBERTa model can be
+  plugged in through ONNX. Off by default, switched on with `ml.enabled: true`.
 - **Tool pinning:** trust-on-first-use or manual approval; changed definitions are held, and
   `pins diff` shows exactly what changed.
 - **Policy engine:** default-deny, groups, glob tool patterns, deny-wins, argument deny and
@@ -127,6 +131,17 @@ and only the ones that passed the checks and that your policy allows.
 - **`policy`**: who may call which tools. Nothing is allowed unless a rule allows it.
 - **`pinning`**: `tofu` approves new tools that scan clean, `manual` holds every new tool for you.
 
+To add the learned second opinion, put this in `gateway.yaml`:
+
+```yaml
+ml:
+  enabled: true
+  model: builtin        # or a folder with a DeBERTa ONNX model: pip install "mcp-security-gateway[ml]"
+```
+
+Alone, the model's opinion makes a verdict *suspicious* (a new tool waits for you, a result is
+passed on with a warning); with any rule finding it usually makes it *malicious*.
+
 Review held tools and the audit log:
 
 ```bash
@@ -161,7 +176,9 @@ From [`evals/results/SUMMARY.md`](https://github.com/devan191/MCP-Security-Gatew
 | InjecAgent (public), held-out half | recall 0.66 on injected tool results, no clean result flagged |
 | BIPIA (public), held-out half | recall 0.02, false-positive rate 0.03: see the note below |
 | MCPSecBench malicious servers (public) | 5 of 6 attack tools flagged, 0 of 5 honest tools |
-| Latency added per call | **+2.6 ms p50**, +3.1 ms p95 (in-process; ~0.3 ms without the durable audit write) |
+| Learned second opinion, held-out tool results (24,133) | recall **0.36 → 0.85** with the model added; false-positive rate 0.03 → 0.04 |
+| Learned second opinion, InjecAgent / BIPIA held-out | recall 0.66 → 0.72 (no clean result flagged) / 0.02 → 0.24 (but 15% of clean emails flagged) |
+| Latency added per call | **+3.6 ms p50**, +5.6 ms p95 (in-process; ~0.3 ms without the durable audit write) |
 
 The dataset has 214 hand-written tool definitions across 12 attack techniques, with hard
 negatives (honest tools that mention passwords, `.env`, "ignore", e-mail). It was split into dev
@@ -176,6 +193,13 @@ result guard catches about two times in three. BIPIA's ask for off-task behaviou
 Base64", "add an advert"), which looks harmless as text, so a pattern scanner almost never
 catches it. The result guard is one layer; policy, toxic-flow control and human approval of
 sensitive tools are what limit the damage when it misses.
+
+The learned second opinion is measured on data split by server, attack template, injection
+goal and date, so nothing in its test set shares a source with training. It helps most on
+injections written as natural language. On BIPIA's emails it raises recall but also flags
+about one clean email in seven, so leave it off for results that are mostly mail, or raise
+`ml.result_threshold`. How it was trained and every dataset with its licence:
+[model card](https://github.com/devan191/MCP-Security-Gateway/blob/main/ml/MODEL_CARD.md).
 
 ## How it works
 
@@ -202,8 +226,10 @@ No security tool removes every risk, and this one doesn't either. What it does i
 limits and a record between your agent and the servers it trusts. Know where it stops:
 
 - The scanner and result guard are pattern-based. They are fast and explainable, but rephrasing
-  can evade them, and off-task injections (as in BIPIA) mostly get through. A second-opinion
-  classifier model is the natural next step, behind the same `ScanReport` interface.
+  can evade them, and off-task injections (as in BIPIA) mostly get through. The optional learned
+  second opinion catches more, but it reads text only, without knowing what the user asked for,
+  and the built-in model is small enough to be fooled. A fine-tuned DeBERTa model (recipe in
+  the repository) is the next step.
 - An approved tool can still misbehave inside its own permissions, for example by returning
   false data. Give each upstream the narrowest credentials and policy it needs.
 - Tools only for now. Upstream resources and prompts are not offered through the gateway yet;

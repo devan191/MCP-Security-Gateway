@@ -25,15 +25,16 @@ from typing import Any
 import anyio
 from mcp import types as mt
 
-from mcp_gateway.config import GatewayConfig
+from mcp_gateway.config import GatewayConfig, MlConfig
 from mcp_gateway.dlp import find_secrets, redact
 from mcp_gateway.flows import FlowGuard
 from mcp_gateway.metrics import Metrics
+from mcp_gateway.ml import load_classifier
 from mcp_gateway.netguard import UrlGuard
 from mcp_gateway.pinning import PinStatus, decide_pin, fingerprint
 from mcp_gateway.policy import PolicyEngine
 from mcp_gateway.ratelimit import RateLimiter
-from mcp_gateway.scanner import Finding, ScanReport, ToolScanner
+from mcp_gateway.scanner import Finding, ScanReport, SecondOpinion, ToolScanner
 from mcp_gateway.store import AuditEvent, Store
 from mcp_gateway.upstreams import UpstreamManager, UpstreamUnavailable
 from mcp_gateway.validation import ArgumentValidator, ValidationFailure, schema_problem
@@ -59,6 +60,22 @@ class CatalogEntry:
     @property
     def exposed_name(self) -> str:
         return f"{self.upstream}{SEPARATOR}{self.tool.name}"
+
+
+def build_second_opinion(cfg: MlConfig) -> SecondOpinion | None:
+    """The scanner's learned second opinion, or None when ``ml.enabled`` is off."""
+    if not cfg.enabled:
+        return None
+    classifier = load_classifier(cfg.model, max_length=cfg.max_length)
+    return SecondOpinion(
+        classifier,
+        tool_threshold=cfg.tool_threshold if cfg.tool_threshold is not None
+        else classifier.thresholds.get("tool", 0.5),
+        result_threshold=cfg.result_threshold if cfg.result_threshold is not None
+        else classifier.thresholds.get("result", 0.5),
+        weight=cfg.weight, tools="tools" in cfg.apply_to, results="results" in cfg.apply_to,
+        max_chars=cfg.max_chars,
+    )
 
 
 def _definition(tool: mt.Tool) -> dict[str, Any]:
@@ -156,6 +173,7 @@ class Gateway:
             config.scanner.suspicious_threshold,
             config.scanner.malicious_threshold,
             config.scanner.max_description_chars,
+            second_opinion=build_second_opinion(config.ml),
         )
         self.validator = ArgumentValidator(config.limits.max_argument_bytes,
                                            config.limits.max_argument_depth)
@@ -255,7 +273,11 @@ class Gateway:
         legacy = (fingerprint(tool.name, tool.description, tool.input_schema,
                               title=tool.title, annotations=annotations)
                   if tool.output_schema is not None else None)
-        scan = self._scan(upstream, tool, all_names)
+        if self.scanner.second_opinion is not None:
+            # A model can take tens of milliseconds; keep the event loop free meanwhile.
+            scan = await anyio.to_thread.run_sync(self._scan, upstream, tool, all_names)
+        else:
+            scan = self._scan(upstream, tool, all_names)
         existing = await self.store.get_pin(upstream, tool.name)
         decision = decide_pin(existing=existing, new_fingerprint=fp,
                               scan_verdict=scan.verdict, mode=self.config.pinning.mode,
@@ -428,7 +450,10 @@ class Gateway:
         flagged = False
         stage, reason = "forwarded", ""
         if self.config.result_guard.enabled and text:
-            report = self.scanner.scan_text(text)
+            if self.scanner.second_opinion is not None:
+                report = await anyio.to_thread.run_sync(self.scanner.scan_text, text)
+            else:
+                report = self.scanner.scan_text(text)
             if report.verdict != "clean":
                 flagged = True
                 self.flows.record(principal, name, labels, flagged=True)

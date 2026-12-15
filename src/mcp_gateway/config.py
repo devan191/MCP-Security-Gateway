@@ -116,6 +116,30 @@ class ScannerConfig(StrictModel):
     max_description_chars: int = Field(default=2000, gt=0)
 
 
+def _both_kinds() -> list[Literal["tools", "results"]]:
+    return ["tools", "results"]
+
+
+class MlConfig(StrictModel):
+    """A learned second opinion next to the scanner's rules (see mcp_gateway.ml)."""
+
+    enabled: bool = False
+    # "builtin" (shipped linear model), a linear model file, or a folder holding an ONNX
+    # model with its tokenizer.json (needs: pip install "mcp-security-gateway[ml]").
+    model: str = "builtin"
+    apply_to: list[Literal["tools", "results"]] = Field(default_factory=_both_kinds)
+    # Probability at which the model's opinion counts; empty = the threshold stored with
+    # the model (picked for about 1% false positives on held-out data).
+    tool_threshold: float | None = Field(default=None, ge=0, le=1)
+    result_threshold: float | None = Field(default=None, ge=0, le=1)
+    # Weight of the model's finding. Alone, the default makes a verdict "suspicious";
+    # together with any rule finding it is usually "malicious".
+    weight: float = Field(default=0.4, ge=0, le=0.95)
+    # Text past this point is not read by the model.
+    max_chars: int = Field(default=60_000, gt=0)
+    max_length: int = Field(default=256, ge=16, le=4096)
+
+
 class PinningConfig(StrictModel):
     """How new and changed tools are treated.
 
@@ -268,6 +292,7 @@ class GatewayConfig(StrictModel):
     ssrf: SsrfConfig = Field(default_factory=SsrfConfig)
     flows: FlowsConfig = Field(default_factory=FlowsConfig)
     result_guard: ResultGuardConfig = Field(default_factory=ResultGuardConfig)
+    ml: MlConfig = Field(default_factory=MlConfig)
 
     @model_validator(mode="after")
     def _unique_upstreams(self) -> GatewayConfig:
