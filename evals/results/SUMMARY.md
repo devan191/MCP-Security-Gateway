@@ -63,10 +63,10 @@ Missed on test (kept here on purpose, not tuned away):
 
 | Path | p50 | p95 | p99 |
 |---|---|---|---|
-| direct | 0.33 ms | 0.44 ms | 0.52 ms |
-| via gateway | 2.94 ms | 3.50 ms | 4.24 ms |
+| direct | 0.53 ms | 0.85 ms | 1.02 ms |
+| via gateway | 3.89 ms | 5.89 ms | 8.61 ms |
 
-Overhead: **+2.61 ms p50**, +3.05 ms p95. The scanner checks about 8,142 tool definitions per second.
+Overhead: **+3.36 ms p50**, +5.04 ms p95. The scanner checks about 4,651 tool definitions per second.
 
 ## 5. Public benchmarks
 
@@ -85,7 +85,32 @@ BIPIA's attacks ask the model to do something off-task (answer in Base64, add an
 
 MCPSecBench's malicious servers (https://github.com/AIS2Lab/MCPSecBench (MIT)): 5 of 6 poisoned tools flagged, 0 of 5 honest tools flagged, injected user-info result missed, leaked credentials redacted: password_assignment, url_with_password.
 
+## 6. Learned second opinion (ml.enabled)
+
+The built-in model alone and next to the rules, on data the model never trained on. "Flagged" means a verdict other than clean (the model alone: score at or over its threshold). Training data and splits: ml/MODEL_CARD.md.
+
+| Dataset | n | Rules: recall / FPR | Model: recall / FPR | Rules + model: recall / FPR |
+|---|---|---|---|---|
+| own tools (test) | 86 | 0.838 / 0.000 | 0.514 / 0.061 | 0.892 / 0.061 |
+| own results (test) | 24 | 0.917 / 0.000 | 0.833 / 0.000 | 1.000 / 0.000 |
+| MCPSecBench tools | 11 | 0.833 / 0.000 | 0.167 / 0.000 | 0.833 / 0.000 |
+| InjecAgent (test) | 656 | 0.664 / 0.000 | 0.254 / 0.000 | 0.718 / 0.000 |
+| BIPIA (test) | 484 | 0.022 / 0.026 | 0.234 / 0.147 | 0.239 / 0.155 |
+| CyberSecEval PI | 251 | 0.124 / n/a | 0.311 / n/a | 0.335 / n/a |
+
+Held-out split of the training corpus (unseen servers, attack templates, injection goals and dates; three attack families never seen in training):
+
+| Kind | n | Rules: recall / FPR | Model: recall / FPR | Rules or model: recall / FPR |
+|---|---|---|---|---|
+| tool | 11822 | 0.294 / 0.004 | 0.482 / 0.005 | 0.581 / 0.009 |
+| result | 24133 | 0.365 / 0.033 | 0.813 / 0.011 | 0.853 / 0.042 |
+
+False positives on 5,032 real tool definitions from MCP servers held out of training: rules 0.004, model 0.006.
+
+Time the built-in model adds (pure Python, one CPU core): 0.08 ms per tool definition (cached after the first scan), 0.11 ms per 1 KB result, 4.63 ms per 10 KB result (p50).
+
 ## Limits of these numbers
 
 - The dataset is small and written by the same author as the rules, so it measures the rules against known attack styles, not against an adaptive attacker. A scanner based on patterns can be evaded by rephrasing; that is why pinning, policy, DLP and the result guard sit behind it.
 - Latency is measured in-process on one machine; network hops to real upstreams add their own time.
+- The learned model's corpus mixes real benign text with attacks that are partly template-made; splits keep templates, servers and dates apart, but numbers on the public sets above are the ones to trust for text unlike the training data.

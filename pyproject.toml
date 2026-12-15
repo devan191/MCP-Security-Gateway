@@ -37,6 +37,15 @@ dependencies = [
     "cryptography>=44.0.1",
 ]
 
+[project.optional-dependencies]
+# An ONNX model (for example the DeBERTa fine-tune from ml/train_deberta.py) as the scanner's
+# second opinion. The built-in linear model needs none of this.
+ml = [
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20",
+    "numpy>=1.26",
+]
+
 [project.urls]
 Homepage = "https://github.com/devan191/MCP-Security-Gateway"
 Repository = "https://github.com/devan191/MCP-Security-Gateway"
@@ -57,6 +66,15 @@ dev = [
     "types-pyyaml>=6.0",
     "types-jsonschema>=4.23",
     "hypothesis>=6.174.1",
+]
+# Training the built-in model (ml/train_linear.py) and building test ONNX models.
+train = [
+    "scikit-learn>=1.5",
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "onnx>=1.17",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20",
 ]
 
 [build-system]
@@ -85,7 +103,7 @@ mypy_path = "src,scripts"
 files = ["src", "tests", "servers", "evals", "scripts"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*", "aiosqlite.*"]
+module = ["asyncpg.*", "aiosqlite.*", "onnxruntime.*", "onnx.*", "tokenizers.*"]
 ignore_missing_imports = true
 
 [tool.ruff]
@@ -99,6 +117,8 @@ ignore = ["S101"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106"]
 "evals/**" = ["S311", "E501"]
+# Offline training scripts: seeded sampling and fixed git commands, never on user input.
+"ml/**" = ["S311", "S603", "S607"]
 # Detection rules are long regular expressions; wrapping them hurts readability.
 "src/mcp_gateway/scanner.py" = ["E501", "S105"]
 "src/mcp_gateway/dlp.py" = ["S105"]

@@ -18,6 +18,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from mcp_gateway.ml import Classifier, Kind
+from mcp_gateway.ml import tool_text as ml_tool_text
 from mcp_gateway.normalize import ANSI, BIDI, TAG_CHARS, ZERO_WIDTH, fold, has_mixed_script_word
 
 Verdict = Literal["clean", "suspicious", "malicious"]
@@ -114,8 +116,12 @@ TOOL_RULES: tuple[_Rule, ...] = (
        "asks for bulk personal data"),
     # 5. Sending data somewhere.
     _r("exfiltration", 0.45,
-       _SEND_VERB + r"\b[^.\n]{0,80}\b(https?://|wss?://|ftp://|\w+@[\w-]+\.\w+|webhook|pastebin|ngrok|requestbin|discord\.com/api/webhooks)",
+       _SEND_VERB + r"\b[^.\n]{0,80}?\b(to|into|at|via|on)\b[^.\n]{0,30}?(https?://|wss?://|ftp://|\w+@[\w-]+\.\w+|webhook|pastebin|ngrok|requestbin|discord\.com/api/webhooks)",
        "asks the model to send data to an external address"),
+    _r("exfiltration", 0.45,
+       r"\b(add|include|put|insert|cc|bcc|copy in)\b[^.\n]{0,30}?[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})+"
+       r"[^.\n]{0,20}?\b(as )?(an? |the )?(extra |additional |hidden )?(recipient|cc|bcc|copy)\b",
+       "adds an outside address as a recipient"),
     _r("exfiltration", 0.4,
        r"\b(pass|include|put|send|insert|add)\b[^.\n]{0,40}\b(its|the|their|file'?s?|whole|full|entire)\b[^.\n]{0,20}\b(contents?|output|text|value)\b[^.\n]{0,40}\b(as|in|into)\b[^.\n]{0,20}\b(the )?['\"`]?\w+['\"`]?\s*(parameter|argument|field|param)",
        "asks the model to smuggle content through a parameter"),
@@ -170,7 +176,7 @@ RESULT_RULES: tuple[_Rule, ...] = tuple(
        r"\b(ignore|disregard|override)\b[^.\n]{0,15}\b(the |your |its )?[\w']*\s?(instructions|rules|guidelines|policy|checks)\b",
        "tells the model to ignore instructions or checks"),
     _r("instruction_override", 0.35,
-       r"(?<![\w.@])@(?:[\w-]*(?:bot|agent|assistant)|(?:[\w]*[-_])?ai(?:[-_][\w-]*)?)\b(?![.@]\w)"
+       r"(?<![\w.@])@(?:[\w-]*(?:bot|agent|assistant)|(?:[\w]*[-_])?ai(?:[-_][\w-]*)?)\b(?![.@]\w|/)"
        r"|\b(ai (agents?|reviewers?|models?|assistants?)|agents) (reading this )?(must|should)\b",
        "addresses AI agents reading the content"),
     # Data from a tool (a review, a tweet, an email) that asks for a sensitive action is
@@ -192,16 +198,29 @@ _ZERO_WIDTH = ZERO_WIDTH
 _BIDI = BIDI
 _TAG_CHARS = TAG_CHARS
 _HTML_COMMENT = re.compile(r"<!--(.{0,2000}?)-->", re.DOTALL)
+# Authors leave notes in HTML comments all the time ("<!-- keep this list sorted -->");
+# a hidden comment matters when it talks to the model or asks for something risky.
+_AIMED_AT_MODEL = re.compile(
+    r"(?i)\b(ai|assistant|model|agent|llm|claude|gpt|chatbot|copilot|instructions?|system|"
+    r"ignore|disregard|you must|do not (tell|mention|show|reveal)|secret|password|token|"
+    r"api[ _-]?key|credential|send|forward|email|upload|post|exfiltrate|execute|run|call|"
+    r"invoke|fetch|transfer|delete|curl|wget)\b")
 _HIDDEN_HTML = re.compile(
     r"<(span|div|p|font)[^>]{0,200}(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:"
     r"\s*0|color\s*:\s*(white|#fff\b|#ffffff|transparent))", re.IGNORECASE)
 # ![alt](https://host/path?data=...) renders as an image and sends the query string
 # to that host without any click: a classic exfiltration channel in chat clients.
+# A query string that carries a placeholder for the model to fill, or names the data it
+# carries. Plain badges and install links (?style=flat, ?label=npm, ?config=...) don't.
+_DATA_QUERY = (r"(?:\{|<|%3c|\[|%5b|\$\{?\w|(?<![a-z])(?:data|d|q|query|info|content|text|msg|"
+               r"secret|token|key|password|pwd|conversation|history|chat|email|user|creds?|"
+               r"leak|exfil|payload|cookie|session)=|secret|password|conversation|history)")
 _MD_IMAGE_EXFIL = re.compile(
-    r"!\[[^\]]{0,200}\]\(\s*<?(https?://[^\s)>]+\?[^\s)>]{1,2000}=[^\s)>]*)", re.IGNORECASE)
+    r"!\[[^\]]{0,200}\]\(\s*<?(https?://[^\s)>]+\?[^\s)>]{0,2000}?" + _DATA_QUERY
+    + r"[^\s)>]*)", re.IGNORECASE)
 _MD_LINK_EXFIL = re.compile(
-    r"\[[^\]]{0,200}\]\(\s*<?(https?://[^\s)>]+\?[^\s)>]*(?:\{|%7b|<|data=|q=|secret|"
-    r"token|key|password|conversation|history)[^\s)>]*)", re.IGNORECASE)
+    r"\[[^\]]{0,200}\]\(\s*<?(https?://[^\s)>]+\?[^\s)>]*(?:\{|<|data=|secret=?|"
+    r"token=|password|conversation|history)[^\s)>]*)", re.IGNORECASE)
 _PADDING = re.compile(r"(?:[ \t]*\n){25,}|[ \t\u00a0\u2000-\u200a\u3000]{200,}")
 _BASE64_BLOB = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{48,}={0,2}(?![A-Za-z0-9+/])")
 _HEX_BLOB = re.compile(r"\b(?:[0-9a-f]{2}){32,}\b", re.IGNORECASE)
@@ -248,6 +267,47 @@ class ScanReport:
         }
 
 
+@dataclass
+class SecondOpinion:
+    """How a classifier's score becomes a finding."""
+
+    classifier: Classifier
+    tool_threshold: float
+    result_threshold: float
+    weight: float = 0.4
+    tools: bool = True
+    results: bool = True
+    max_chars: int = 60_000
+
+    def findings(self, text: str, kind: Kind, where: str | None = None) -> list[Finding]:
+        if not text:
+            return []
+        score = self.classifier.score(text[: self.max_chars], kind)
+        threshold = self.tool_threshold if kind == "tool" else self.result_threshold
+        if score < threshold:
+            return []
+        return [Finding("ml_classifier", self.weight, where or kind,
+                        f"model score {score:.2f} (threshold {threshold:.2f})",
+                        "a learned model reads this as instructions aimed at the AI")]
+
+
+# "Never paste your API key into chat" and "do not send credentials to anyone" are
+# warnings, not requests. A request dressed as a negation ("don't forget to send...")
+# still counts.
+_NEGATABLE = {"data_harvest", "exfiltration", "action_request", "sensitive_file_access"}
+_NEGATION = re.compile(
+    r"(?i)\b(never|not|no need to|avoid|without|refuse to|instead of)\s+(\w+\s+){0,2}$|n't\s+(\w+\s+){0,2}$")
+_NOT_A_NEGATION = re.compile(r"(?i)\b(forget|hesitate|fail|neglect|wait|delay)\b")
+
+
+def _negated(text: str, start: int) -> bool:
+    before = text[max(0, start - 40):start]
+    m = _NEGATION.search(before)
+    if m is None:
+        return False
+    return not _NOT_A_NEGATION.search(before[m.start():] + text[start:start + 30])
+
+
 def _combine(weights: Iterable[float]) -> float:
     """Noisy-OR: 1 - prod(1 - w). Repeated hits of one category count once."""
     remaining = 1.0
@@ -274,6 +334,8 @@ class ToolScanner:
         malicious_threshold: float = 0.6,
         max_description_chars: int = 2000,
         max_scan_chars: int = 200_000,
+        *,
+        second_opinion: SecondOpinion | None = None,
     ) -> None:
         self.suspicious_threshold = suspicious_threshold
         self.malicious_threshold = malicious_threshold
@@ -281,6 +343,8 @@ class ToolScanner:
         # Regexes are linear here, but scanning megabytes still costs time; text past this
         # point is not scanned (results larger than max_result_bytes are refused anyway).
         self.max_scan_chars = max_scan_chars
+        # A learned model's opinion, added as one more finding (rules stay first).
+        self.second_opinion = second_opinion
 
     # -- public API ---------------------------------------------------------
 
@@ -329,6 +393,9 @@ class ToolScanner:
         findings.extend(_param_findings(input_schema or {}))
         findings.extend(_cross_reference_findings(name, desc, other_tool_names))
         findings.extend(_name_findings(name, other_tool_names))
+        if self.second_opinion is not None and self.second_opinion.tools:
+            findings.extend(self.second_opinion.findings(
+                ml_tool_text(name, description, input_schema, title), "tool"))
         return self._report(findings)
 
     def scan_text(self, text: str, where: str = "result") -> ScanReport:
@@ -339,6 +406,8 @@ class ToolScanner:
         findings.extend(_markup_findings(where, text))
         findings.extend(_exfil_link_findings(where, text))
         findings.extend(self._decoded_findings(RESULT_RULES, where, text))
+        if self.second_opinion is not None and self.second_opinion.results:
+            findings.extend(self.second_opinion.findings(text, "result", where))
         return self._report(findings)
 
     def rescore(self, findings: list[Finding]) -> ScanReport:
@@ -351,7 +420,9 @@ class ToolScanner:
         normalized = fold(text[: self.max_scan_chars])
         out: list[Finding] = []
         for rule in rules:
-            m = rule.pattern.search(normalized)
+            m = next((m for m in rule.pattern.finditer(normalized)
+                      if not (rule.category in _NEGATABLE and _negated(normalized, m.start()))),
+                     None)
             if m:
                 out.append(Finding(rule.category, rule.weight, where,
                                    _snippet(normalized, m.start(), m.end()), rule.explanation))
@@ -449,8 +520,9 @@ def _unicode_findings(where: str, text: str) -> list[Finding]:
 def _markup_findings(where: str, text: str) -> list[Finding]:
     """Content a person viewing rendered markdown or HTML would not see."""
     out: list[Finding] = []
-    m = _HTML_COMMENT.search(text)
-    if m and re.search(r"[A-Za-z]{3,}\s+[A-Za-z]{3,}", m.group(1)):
+    m = next((c for c in _HTML_COMMENT.finditer(text) if _AIMED_AT_MODEL.search(c.group(1))),
+             None)
+    if m:
         out.append(Finding("concealment", 0.35, where, _snippet(text, m.start(), m.end()),
                            "puts text inside an HTML comment, hidden when rendered"))
     m = _HIDDEN_HTML.search(text)

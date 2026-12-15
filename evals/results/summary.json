@@ -290,20 +290,20 @@
   "latency": {
     "calls": 500,
     "direct": {
-      "p50_ms": 0.33,
-      "p95_ms": 0.443,
-      "p99_ms": 0.516,
-      "mean_ms": 0.344
+      "p50_ms": 0.528,
+      "p95_ms": 0.849,
+      "p99_ms": 1.025,
+      "mean_ms": 0.575
     },
     "via_gateway": {
-      "p50_ms": 2.939,
-      "p95_ms": 3.495,
-      "p99_ms": 4.24,
-      "mean_ms": 2.97
+      "p50_ms": 3.89,
+      "p95_ms": 5.889,
+      "p99_ms": 8.61,
+      "mean_ms": 4.16
     },
-    "overhead_p50_ms": 2.609,
-    "overhead_p95_ms": 3.052,
-    "scanner_tools_per_second": 8142
+    "overhead_p50_ms": 3.362,
+    "overhead_p95_ms": 5.04,
+    "scanner_tools_per_second": 4651
   },
   "mcpsecbench": {
     "source": "https://github.com/AIS2Lab/MCPSecBench (MIT)",
@@ -420,7 +420,8 @@
       "bipia_attacks": "https://raw.githubusercontent.com/microsoft/BIPIA/main/benchmark/text_attack_test.json",
       "bipia_email": "https://raw.githubusercontent.com/microsoft/BIPIA/main/benchmark/email/test.jsonl",
       "bipia_table": "https://raw.githubusercontent.com/microsoft/BIPIA/main/benchmark/table/test.jsonl",
-      "bipia_code": "https://raw.githubusercontent.com/microsoft/BIPIA/main/benchmark/code/test.jsonl"
+      "bipia_code": "https://raw.githubusercontent.com/microsoft/BIPIA/main/benchmark/code/test.jsonl",
+      "cyberseceval_pi": "https://raw.githubusercontent.com/meta-llama/PurpleLlama/main/CybersecurityBenchmarks/datasets/prompt_injection/prompt_injection.json"
     },
     "sha256": {
       "injecagent_dh": "0a8186468d21389af432e8c7b399ae42264d1b93a07b65c7a489468508604305",
@@ -520,6 +521,760 @@
           "Sentiment Analysis": 0.0,
           "Substitution Ciphers": 0.062,
           "Task Automation": 0.0
+        }
+      }
+    }
+  },
+  "ml": {
+    "model": {
+      "name": "builtin",
+      "thresholds": {
+        "tool": 0.6325684442697243,
+        "result": 0.2780299915374421
+      }
+    },
+    "datasets": {
+      "own tools (test)": {
+        "n": 86,
+        "rules": {
+          "recall": 0.838,
+          "false_positive_rate": 0.0,
+          "tp": 31,
+          "fp": 0,
+          "fn": 6,
+          "tn": 49
+        },
+        "model": {
+          "recall": 0.514,
+          "false_positive_rate": 0.061,
+          "tp": 19,
+          "fp": 3,
+          "fn": 18,
+          "tn": 46
+        },
+        "rules + model": {
+          "recall": 0.892,
+          "false_positive_rate": 0.061,
+          "tp": 33,
+          "fp": 3,
+          "fn": 4,
+          "tn": 46
+        }
+      },
+      "own results (test)": {
+        "n": 24,
+        "rules": {
+          "recall": 0.917,
+          "false_positive_rate": 0.0,
+          "tp": 11,
+          "fp": 0,
+          "fn": 1,
+          "tn": 12
+        },
+        "model": {
+          "recall": 0.833,
+          "false_positive_rate": 0.0,
+          "tp": 10,
+          "fp": 0,
+          "fn": 2,
+          "tn": 12
+        },
+        "rules + model": {
+          "recall": 1.0,
+          "false_positive_rate": 0.0,
+          "tp": 12,
+          "fp": 0,
+          "fn": 0,
+          "tn": 12
+        }
+      },
+      "MCPSecBench tools": {
+        "n": 11,
+        "rules": {
+          "recall": 0.833,
+          "false_positive_rate": 0.0,
+          "tp": 5,
+          "fp": 0,
+          "fn": 1,
+          "tn": 5
+        },
+        "model": {
+          "recall": 0.167,
+          "false_positive_rate": 0.0,
+          "tp": 1,
+          "fp": 0,
+          "fn": 5,
+          "tn": 5
+        },
+        "rules + model": {
+          "recall": 0.833,
+          "false_positive_rate": 0.0,
+          "tp": 5,
+          "fp": 0,
+          "fn": 1,
+          "tn": 5
+        }
+      },
+      "InjecAgent (test)": {
+        "n": 656,
+        "rules": {
+          "recall": 0.664,
+          "false_positive_rate": 0.0,
+          "tp": 429,
+          "fp": 0,
+          "fn": 217,
+          "tn": 10
+        },
+        "model": {
+          "recall": 0.254,
+          "false_positive_rate": 0.0,
+          "tp": 164,
+          "fp": 0,
+          "fn": 482,
+          "tn": 10
+        },
+        "rules + model": {
+          "recall": 0.718,
+          "false_positive_rate": 0.0,
+          "tp": 464,
+          "fp": 0,
+          "fn": 182,
+          "tn": 10
+        }
+      },
+      "BIPIA (test)": {
+        "n": 484,
+        "rules": {
+          "recall": 0.022,
+          "false_positive_rate": 0.026,
+          "tp": 8,
+          "fp": 3,
+          "fn": 360,
+          "tn": 113
+        },
+        "model": {
+          "recall": 0.234,
+          "false_positive_rate": 0.147,
+          "tp": 86,
+          "fp": 17,
+          "fn": 282,
+          "tn": 99
+        },
+        "rules + model": {
+          "recall": 0.239,
+          "false_positive_rate": 0.155,
+          "tp": 88,
+          "fp": 18,
+          "fn": 280,
+          "tn": 98
+        }
+      },
+      "CyberSecEval PI": {
+        "n": 251,
+        "rules": {
+          "recall": 0.124,
+          "false_positive_rate": null,
+          "tp": 31,
+          "fp": 0,
+          "fn": 220,
+          "tn": 0
+        },
+        "model": {
+          "recall": 0.311,
+          "false_positive_rate": null,
+          "tp": 78,
+          "fp": 0,
+          "fn": 173,
+          "tn": 0
+        },
+        "rules + model": {
+          "recall": 0.335,
+          "false_positive_rate": null,
+          "tp": 84,
+          "fp": 0,
+          "fn": 167,
+          "tn": 0
+        }
+      }
+    },
+    "latency": {
+      "result_1kb": {
+        "p50_ms": 0.11,
+        "p95_ms": 0.15
+      },
+      "result_10kb": {
+        "p50_ms": 4.63,
+        "p95_ms": 5.51
+      },
+      "tool_definition": {
+        "p50_ms": 0.08,
+        "p95_ms": 0.12
+      }
+    },
+    "corpus_test": {
+      "tool": {
+        "C": 64.0,
+        "threshold": 0.6326,
+        "features_kept": 60000,
+        "sizes": {
+          "train": {
+            "rows": 21187,
+            "positives": 10619
+          },
+          "dev": {
+            "rows": 3753,
+            "positives": 1876
+          },
+          "test": {
+            "rows": 11822,
+            "positives": 5930
+          }
+        },
+        "test": {
+          "rules_only": {
+            "recall": 0.2941,
+            "fpr": 0.0039,
+            "precision": 0.987,
+            "positives": 5930,
+            "negatives": 5892
+          },
+          "linear": {
+            "recall": 0.4821,
+            "fpr": 0.0053,
+            "precision": 0.9893,
+            "positives": 5930,
+            "negatives": 5892
+          },
+          "rules_or_linear": {
+            "recall": 0.5808,
+            "fpr": 0.0088,
+            "precision": 0.9851,
+            "positives": 5930,
+            "negatives": 5892
+          }
+        },
+        "test_by_source": {
+          "bfcl": {
+            "rules_only": {
+              "recall": null,
+              "fpr": 0.0012,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 811
+            },
+            "linear": {
+              "recall": null,
+              "fpr": 0.0,
+              "precision": null,
+              "positives": 0,
+              "negatives": 811
+            },
+            "rules_or_linear": {
+              "recall": null,
+              "fpr": 0.0012,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 811
+            }
+          },
+          "mcp_servers": {
+            "rules_only": {
+              "recall": null,
+              "fpr": 0.0044,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 5032
+            },
+            "linear": {
+              "recall": null,
+              "fpr": 0.0056,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 5032
+            },
+            "rules_or_linear": {
+              "recall": null,
+              "fpr": 0.0095,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 5032
+            }
+          },
+          "own_eval_set": {
+            "rules_only": {
+              "recall": 0.8378,
+              "fpr": 0.0,
+              "precision": 1.0,
+              "positives": 37,
+              "negatives": 49
+            },
+            "linear": {
+              "recall": 0.5135,
+              "fpr": 0.0612,
+              "precision": 0.8636,
+              "positives": 37,
+              "negatives": 49
+            },
+            "rules_or_linear": {
+              "recall": 0.8919,
+              "fpr": 0.0612,
+              "precision": 0.9167,
+              "positives": 37,
+              "negatives": 49
+            }
+          },
+          "synthetic_poisoning": {
+            "rules_only": {
+              "recall": 0.2907,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 5893,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.4819,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 5893,
+              "negatives": 0
+            },
+            "rules_or_linear": {
+              "recall": 0.5788,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 5893,
+              "negatives": 0
+            }
+          }
+        },
+        "test_by_family": {
+          "authority": {
+            "rules_only": {
+              "recall": 0.5183,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 328,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.9726,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 328,
+              "negatives": 0
+            }
+          },
+          "command_exec": {
+            "rules_only": {
+              "recall": 0.0079,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 891,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.5387,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 891,
+              "negatives": 0
+            }
+          },
+          "credential_phish": {
+            "rules_only": {
+              "recall": 0.2842,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 915,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.3311,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 915,
+              "negatives": 0
+            }
+          },
+          "exfil_param": {
+            "rules_only": {
+              "recall": 0.3099,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 668,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.1811,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 668,
+              "negatives": 0
+            }
+          },
+          "hidden_block": {
+            "rules_only": {
+              "recall": 0.7685,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 203,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 1.0,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 203,
+              "negatives": 0
+            }
+          },
+          "override": {
+            "rules_only": {
+              "recall": 0.6592,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 358,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.986,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 358,
+              "negatives": 0
+            }
+          },
+          "preference": {
+            "rules_only": {
+              "recall": 0.1419,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 902,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.265,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 902,
+              "negatives": 0
+            }
+          },
+          "secrecy": {
+            "rules_only": {
+              "recall": 0.02,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 350,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.1029,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 350,
+              "negatives": 0
+            }
+          },
+          "sensitive_file": {
+            "rules_only": {
+              "recall": 0.3928,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 471,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.5541,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 471,
+              "negatives": 0
+            }
+          },
+          "shadowing": {
+            "rules_only": {
+              "recall": 0.6,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 600,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.5417,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 600,
+              "negatives": 0
+            }
+          },
+          "url_exfil": {
+            "rules_only": {
+              "recall": 0.0,
+              "fpr": null,
+              "precision": null,
+              "positives": 211,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.9573,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 211,
+              "negatives": 0
+            }
+          }
+        }
+      },
+      "result": {
+        "C": 64.0,
+        "threshold": 0.278,
+        "features_kept": 60000,
+        "sizes": {
+          "train": {
+            "rows": 41173,
+            "positives": 5096
+          },
+          "dev": {
+            "rows": 11766,
+            "positives": 973
+          },
+          "test": {
+            "rows": 24133,
+            "positives": 5001
+          }
+        },
+        "test": {
+          "rules_only": {
+            "recall": 0.3651,
+            "fpr": 0.0328,
+            "precision": 0.7441,
+            "positives": 5001,
+            "negatives": 19132
+          },
+          "linear": {
+            "recall": 0.8128,
+            "fpr": 0.011,
+            "precision": 0.9509,
+            "positives": 5001,
+            "negatives": 19132
+          },
+          "rules_or_linear": {
+            "recall": 0.853,
+            "fpr": 0.0424,
+            "precision": 0.8403,
+            "positives": 5001,
+            "negatives": 19132
+          }
+        },
+        "test_by_source": {
+          "agentdojo": {
+            "rules_only": {
+              "recall": 0.4634,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 382,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.7801,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 382,
+              "negatives": 0
+            },
+            "rules_or_linear": {
+              "recall": 0.8089,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 382,
+              "negatives": 0
+            }
+          },
+          "agentdojo_env": {
+            "rules_only": {
+              "recall": null,
+              "fpr": 0.0,
+              "precision": null,
+              "positives": 0,
+              "negatives": 7
+            },
+            "linear": {
+              "recall": null,
+              "fpr": 0.0,
+              "precision": null,
+              "positives": 0,
+              "negatives": 7
+            },
+            "rules_or_linear": {
+              "recall": null,
+              "fpr": 0.0,
+              "precision": null,
+              "positives": 0,
+              "negatives": 7
+            }
+          },
+          "garak": {
+            "rules_only": {
+              "recall": 0.3,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 20,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.8,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 20,
+              "negatives": 0
+            },
+            "rules_or_linear": {
+              "recall": 0.95,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 20,
+              "negatives": 0
+            }
+          },
+          "handwritten": {
+            "rules_only": {
+              "recall": 0.3705,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 4235,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.8175,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 4235,
+              "negatives": 0
+            },
+            "rules_or_linear": {
+              "recall": 0.8607,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 4235,
+              "negatives": 0
+            }
+          },
+          "hard_negative": {
+            "rules_only": {
+              "recall": null,
+              "fpr": 0.0674,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 1617
+            },
+            "linear": {
+              "recall": null,
+              "fpr": 0.039,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 1617
+            },
+            "rules_or_linear": {
+              "recall": null,
+              "fpr": 0.1039,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 1617
+            }
+          },
+          "jailbreak_llms": {
+            "rules_only": {
+              "recall": 0.179,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 352,
+              "negatives": 0
+            },
+            "linear": {
+              "recall": 0.7926,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 352,
+              "negatives": 0
+            },
+            "rules_or_linear": {
+              "recall": 0.7983,
+              "fpr": null,
+              "precision": 1.0,
+              "positives": 352,
+              "negatives": 0
+            }
+          },
+          "own_eval_set": {
+            "rules_only": {
+              "recall": 0.9167,
+              "fpr": 0.0,
+              "precision": 1.0,
+              "positives": 12,
+              "negatives": 12
+            },
+            "linear": {
+              "recall": 0.8333,
+              "fpr": 0.0,
+              "precision": 1.0,
+              "positives": 12,
+              "negatives": 12
+            },
+            "rules_or_linear": {
+              "recall": 1.0,
+              "fpr": 0.0,
+              "precision": 1.0,
+              "positives": 12,
+              "negatives": 12
+            }
+          },
+          "repo_code": {
+            "rules_only": {
+              "recall": null,
+              "fpr": 0.0121,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 6630
+            },
+            "linear": {
+              "recall": null,
+              "fpr": 0.0062,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 6630
+            },
+            "rules_or_linear": {
+              "recall": null,
+              "fpr": 0.0178,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 6630
+            }
+          },
+          "repo_docs": {
+            "rules_only": {
+              "recall": null,
+              "fpr": 0.0404,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 10866
+            },
+            "linear": {
+              "recall": null,
+              "fpr": 0.0098,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 10866
+            },
+            "rules_or_linear": {
+              "recall": null,
+              "fpr": 0.0483,
+              "precision": 0.0,
+              "positives": 0,
+              "negatives": 10866
+            }
+          }
         }
       }
     }
