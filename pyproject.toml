@@ -103,7 +103,7 @@ mypy_path = "src,scripts"
 files = ["src", "tests", "servers", "evals", "scripts"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*", "aiosqlite.*", "onnxruntime.*", "onnx.*", "tokenizers.*"]
+module = ["asyncpg.*", "aiosqlite.*", "onnxruntime.*", "onnx.*", "tokenizers.*", "numpy", "numpy.*"]
 ignore_missing_imports = true
 
 [tool.ruff]
