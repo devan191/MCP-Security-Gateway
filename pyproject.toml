@@ -1,12 +1,25 @@
 [project]
 name = "mcp-security-gateway"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A security gateway for the Model Context Protocol: one MCP server in front of many, with policy, tool-poisoning detection, pinning, DLP and an audit log."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "Devan" }]
 keywords = ["mcp", "model-context-protocol", "security", "gateway", "llm", "agents"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+    "Typing :: Typed",
+]
 dependencies = [
     "mcp>=2.3,<3",
     "pydantic>=2.10",
@@ -20,8 +33,16 @@ dependencies = [
     "pyjwt[crypto]>=2.10",
 ]
 
+[project.urls]
+Homepage = "https://github.com/devan191/MCP-Security-Gateway"
+Repository = "https://github.com/devan191/MCP-Security-Gateway"
+Issues = "https://github.com/devan191/MCP-Security-Gateway/issues"
+Changelog = "https://github.com/devan191/MCP-Security-Gateway/blob/main/CHANGELOG.md"
+
 [project.scripts]
 mcp-gateway = "mcp_gateway.cli:main"
+# Same command under the package's name, so `uvx mcp-security-gateway ...` works.
+mcp-security-gateway = "mcp_gateway.cli:main"
 
 [dependency-groups]
 dev = [
@@ -37,6 +58,14 @@ dev = [
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+# The one place the version lives. scripts/bump_version.py updates it with server.json and
+# CHANGELOG.md.
+path = "src/mcp_gateway/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src/mcp_gateway", "README.md", "LICENSE", "CHANGELOG.md", "pyproject.toml"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/mcp_gateway"]
 
@@ -47,8 +76,8 @@ addopts = "-q"
 [tool.mypy]
 strict = true
 python_version = "3.12"
-mypy_path = "src"
-files = ["src", "tests", "servers", "evals"]
+mypy_path = "src,scripts"
+files = ["src", "tests", "servers", "evals", "scripts"]
 
 [[tool.mypy.overrides]]
 module = ["asyncpg.*", "aiosqlite.*"]

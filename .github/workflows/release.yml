@@ -1,0 +1,116 @@
+# Publishes a release when you push a version tag:
+#
+#   uv run python scripts/bump_version.py 0.2.0   # then edit CHANGELOG.md
+#   git commit -am "Release 0.2.0"
+#   git tag v0.2.0
+#   git push origin main v0.2.0
+#
+# 1. build: checks the tag matches the version in the code, runs the tests, builds the package.
+# 2. pypi: uploads to PyPI with trusted publishing (no token stored in GitHub).
+# 3. registry: publishes server.json to the MCP Registry, signing in with GitHub OIDC.
+# 4. github-release: attaches the built files to a GitHub release.
+#
+# One-time setup is in the README under "Releasing".
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Check the tag matches the code
+        run: |
+          code_version=$(python3 -c "import re,pathlib; print(re.search(r'__version__ = \"(.+)\"', pathlib.Path('src/mcp_gateway/__init__.py').read_text()).group(1))")
+          tag_version="${GITHUB_REF_NAME#v}"
+          echo "tag $tag_version, code $code_version"
+          test "$tag_version" = "$code_version" || { echo "::error::tag v$tag_version does not match __version__ $code_version; run scripts/bump_version.py"; exit 1; }
+      - run: uv sync --frozen
+      - run: uv run pytest
+      - run: uv build
+      - name: Check the built package
+        run: uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    # Create this environment in the repository settings (Settings > Environments > pypi) and
+    # name it in the trusted publisher on PyPI. Add yourself as a required reviewer to approve
+    # each upload by hand.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mcp-security-gateway/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  registry:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # Pinned on purpose. If publishing fails with "invalid audience", move to a newer release
+      # from https://github.com/modelcontextprotocol/registry/releases.
+      MCP_PUBLISHER_VERSION: v1.8.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait until PyPI serves this version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for i in $(seq 1 30); do
+            if curl -fsS "https://pypi.org/pypi/mcp-security-gateway/$version/json" > /dev/null; then
+              echo "PyPI has $version"; exit 0
+            fi
+            echo "waiting for PyPI ($i/30)"; sleep 10
+          done
+          echo "::error::PyPI never served $version"; exit 1
+      - uses: sigstore/cosign-installer@v3
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
+
+  github-release:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

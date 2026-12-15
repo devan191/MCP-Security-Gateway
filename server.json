@@ -1,0 +1,35 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.devan191/mcp-security-gateway",
+  "title": "MCP Security Gateway",
+  "description": "One MCP server in front of many, with policy, poisoning detection, pinning, DLP and audit.",
+  "repository": {
+    "url": "https://github.com/devan191/MCP-Security-Gateway",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "mcp-security-gateway",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve"
+        },
+        {
+          "type": "named",
+          "name": "--config",
+          "description": "Path to your gateway.yaml. Create one with `mcp-gateway init`.",
+          "isRequired": true,
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}

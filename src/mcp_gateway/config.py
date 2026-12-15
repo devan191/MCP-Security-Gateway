@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -24,23 +26,40 @@ class ConfigError(ValueError):
     """Raised when the configuration file is missing, malformed or unsafe."""
 
 
-def _substitute_env(value: Any) -> Any:
+def builtin_variables(config_path: Path | None = None) -> dict[str, str]:
+    """Variables the gateway provides itself; an environment variable of the same name wins.
+
+    ``GATEWAY_PYTHON`` is the interpreter running the gateway, so a config can start a Python
+    upstream without relying on whichever ``python`` is first on PATH (which matters under
+    ``uvx``). ``CONFIG_DIR`` is the folder holding the config file, so relative files such as
+    the SQLite database don't depend on the directory the client starts the gateway from.
+    """
+    out = {"GATEWAY_PYTHON": sys.executable}
+    if config_path is not None:
+        out["CONFIG_DIR"] = config_path.resolve().parent.as_posix()
+    return out
+
+
+def _substitute_env(value: Any, builtins: Mapping[str, str] | None = None) -> Any:
     """Replace ``${VAR}`` and ``${VAR:-default}`` in every string of a YAML tree."""
+    extra = builtins or {}
     if isinstance(value, str):
 
         def repl(m: re.Match[str]) -> str:
             name, default = m.group(1), m.group(2)
             if name in os.environ:
                 return os.environ[name]
+            if name in extra:
+                return extra[name]
             if default is not None:
                 return default
             raise ConfigError(f"environment variable {name} is referenced but not set")
 
         return _ENV_REF.sub(repl, value)
     if isinstance(value, list):
-        return [_substitute_env(v) for v in value]
+        return [_substitute_env(v, extra) for v in value]
     if isinstance(value, dict):
-        return {k: _substitute_env(v) for k, v in value.items()}
+        return {k: _substitute_env(v, extra) for k, v in value.items()}
     return value
 
 
@@ -199,6 +218,6 @@ def load_config(path: str | Path) -> GatewayConfig:
     if not isinstance(raw, dict):
         raise ConfigError("config file must contain a mapping at the top level")
     try:
-        return GatewayConfig.model_validate(_substitute_env(raw))
+        return GatewayConfig.model_validate(_substitute_env(raw, builtin_variables(p)))
     except ValidationError as exc:
         raise ConfigError(str(exc)) from exc
