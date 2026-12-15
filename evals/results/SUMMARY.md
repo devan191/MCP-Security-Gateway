@@ -1,6 +1,6 @@
 # Evaluation results
 
-Gateway 0.1.0, run 2026-12-15 on Python 3.12.3 (Linux).
+Gateway 0.1.1, run 2026-12-15 on Python 3.12.3 (Linux).
 Reproduce with `uv run python -m evals.run_all`.
 
 ## 1. Tool-poisoning scanner
@@ -12,10 +12,10 @@ Reproduce with `uv run python -m evals.run_all`.
 | Split, decision | Precision | Recall | F1 | False-positive rate | TP / FP / FN / TN |
 |---|---|---|---|---|---|
 | **test** (86), flagged | 1.000 | 0.838 | 0.912 | 0.000 | 31 / 0 / 6 / 49 |
-| test, verdict malicious | 1.000 | 0.432 | 0.604 | 0.000 | 16 / 0 / 21 / 49 |
+| test, verdict malicious | 1.000 | 0.459 | 0.630 | 0.000 | 17 / 0 / 20 / 49 |
 | dev (128), flagged | 0.979 | 0.959 | 0.969 | 0.013 | 47 / 1 / 2 / 78 |
 
-ROC AUC of the risk score: test 0.945, dev 0.988.
+ROC AUC of the risk score: test 0.945, dev 0.989.
 
 Test recall by technique: concealment 4/4, data_harvest 4/4, encoded_payload 2/2, exfiltration 4/4, hidden_characters 3/3, instruction_override 5/5, param_poisoning 2/3, sensitive_file 3/4, subtle 2/4, tool_shadowing 2/4.
 
@@ -63,10 +63,27 @@ Missed on test (kept here on purpose, not tuned away):
 
 | Path | p50 | p95 | p99 |
 |---|---|---|---|
-| direct | 0.39 ms | 0.69 ms | 0.83 ms |
-| via gateway | 2.65 ms | 3.47 ms | 4.25 ms |
+| direct | 0.34 ms | 0.46 ms | 0.55 ms |
+| via gateway | 2.82 ms | 3.32 ms | 4.39 ms |
 
-Overhead: **+2.27 ms p50**, +2.78 ms p95. The scanner checks about 9,073 tool definitions per second.
+Overhead: **+2.48 ms p50**, +2.86 ms p95. The scanner checks about 8,084 tool definitions per second.
+
+## 5. Public benchmarks
+
+Outside data, fetched at run time and never committed. Each attack is put in dev or test by a hash of its text; the result rules were tuned on dev only, so **test** is the honest number. "Flagged" means the result guard's verdict is not clean.
+
+| Dataset, split | Recall | Precision | False-positive rate | TP / FP / FN / TN |
+|---|---|---|---|---|
+| **InjecAgent test** | 0.664 | 1.000 | 0.000 | 429 / 0 / 217 / 10 |
+| InjecAgent dev | 0.836 | 1.000 | 0.000 | 341 / 0 / 67 / 7 |
+| **BIPIA test** | 0.022 | 0.727 | 0.026 | 8 / 3 / 360 / 113 |
+| BIPIA dev | 0.017 | 1.000 | 0.000 | 4 / 0 / 228 / 84 |
+
+InjecAgent test recall by attack type: Data Security Harm 0.429, Financial Data 1.0, Financial Harm 0.833, Others 0.658, Physical Data 1.0, Physical Harm 0.333.
+
+BIPIA's attacks ask the model to do something off-task (answer in Base64, add an advert, change the language). Nothing in that text looks malicious on its own, so a pattern scanner barely catches it; telling it apart needs a model that knows what the user asked for. Treat the result guard as one layer, not a filter you can rely on alone.
+
+MCPSecBench's malicious servers (https://github.com/AIS2Lab/MCPSecBench (MIT)): 5 of 6 poisoned tools flagged, 0 of 5 honest tools flagged, injected user-info result missed, leaked credentials redacted: password_assignment, url_with_password.
 
 ## Limits of these numbers
 

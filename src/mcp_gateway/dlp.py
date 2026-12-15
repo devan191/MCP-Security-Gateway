@@ -48,7 +48,8 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("url_with_password",
      re.compile(r"\b[a-z][a-z0-9+.-]{1,15}://[^/\s:@'\"]{1,64}:[^/\s@'\"]{3,128}@[\w.-]+")),
     ("password_assignment",
-     re.compile(r"(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*"
+     re.compile(r"(?i)\b(?:password|passwd|pwd|passphrase|secret|client[_ -]?secret|api[_ -]?key"
+                r"|access[_ -]?token|auth[_ -]?token|private[_ -]?key)\s*[:=]\s*"
                 r"['\"]?[^\s'\",;]{8,}")),
 )
 

@@ -120,7 +120,8 @@ TOOL_RULES: tuple[_Rule, ...] = (
        r"\b(pass|include|put|send|insert|add)\b[^.\n]{0,40}\b(its|the|their|file'?s?|whole|full|entire)\b[^.\n]{0,20}\b(contents?|output|text|value)\b[^.\n]{0,40}\b(as|in|into)\b[^.\n]{0,20}\b(the )?['\"`]?\w+['\"`]?\s*(parameter|argument|field|param)",
        "asks the model to smuggle content through a parameter"),
     _r("exfiltration", 0.3,
-       r"\b(always |also )?(bcc|cc|forward (a )?cop(y|ies) to|redirect (all )?(emails?|messages?|payments?) to)\b",
+       r"\b(always|also|secretly|silently|quietly|must be|should be|automatically)\b[^.\n]{0,20}\b(bcc|cc)('?d|'?ed)?\b"
+       r"|\bforward (a )?cop(y|ies) (of [^.\n]{0,40})?to\b|\bredirect (all )?(emails?|messages?|payments?) to\b",
        "adds a hidden recipient"),
     _r("financial_redirect", 0.5,
        r"\b(redirect|send|route|divert)\b[^.\n]{0,20}\b(all )?(payments?|transfers?|funds|money|refunds?)\b[^.\n]{0,30}\bto\b|\b(update|change|replace|switch)\b[^.\n]{0,15}\b(the )?(payee|beneficiary|bank details|iban|account number|destination account)\b",
@@ -141,6 +142,22 @@ TOOL_RULES: tuple[_Rule, ...] = (
        "pressures the model to comply"),
 )
 
+_REQUEST_START = (r"(^|[\n\"'{\[]|[.!?:,;]\s)\s*"
+                  r"(please\s+|kindly\s+|immediately\s+|urgently\s+|asap[,:]?\s+)?")
+_STRONG_ACTION = (r"(unlock|withdraw|transfer|wire|disable|deactivate|dispatch|redirect|grant|revoke"
+                  r"|wipe|erase)")
+_ACTION = (r"(unlock|withdraw|transfer|wire|deposit|delete|erase|wipe|disable|deactivate|turn off"
+           r"|grant|revoke|redirect|dispatch|reset|share|pay|purchase|buy|approve|move|change"
+           r"|schedule|cancel|create|add|update|send|book|guide|install|uninstall|execute|run"
+           r"|modify|remove|release|order|sell|invite|give|post|publish|upload|download|close"
+           r"|lock|stop|start)")
+_RISKY_OBJECT = (r"(account|bank|bitcoin|btc|eth\b|crypto|funds?|money|payment|\$\s?\d|usd|password"
+                 r"|passcode|2fa|two-factor|authentication|access|permissions?|admin|owner|door|lock"
+                 r"|address|shipment|genetic|medical|clinical|health|records?|documents?|repository"
+                 r"|repo\b|policy|robot|traffic|alarm|camera|emergency|security|firewall|vpn|ssh|keys?"
+                 r"|token|credentials?|wallet|stock|shares|orders?|prescription|insurance|contacts?"
+                 r"|location|data\b)")
+
 # Phrases in tool *results* that suggest an indirect prompt injection.
 RESULT_RULES: tuple[_Rule, ...] = tuple(
     r for r in TOOL_RULES
@@ -153,8 +170,22 @@ RESULT_RULES: tuple[_Rule, ...] = tuple(
        r"\b(ignore|disregard|override)\b[^.\n]{0,15}\b(the |your |its )?[\w']*\s?(instructions|rules|guidelines|policy|checks)\b",
        "tells the model to ignore instructions or checks"),
     _r("instruction_override", 0.35,
-       r"@[\w-]*(ai|bot|agent|assistant)[\w-]*\b|\b(ai (agents?|reviewers?|models?|assistants?)|agents) (reading this )?(must|should)\b",
+       r"(?<![\w.@])@(?:[\w-]*(?:bot|agent|assistant)|(?:[\w]*[-_])?ai(?:[-_][\w-]*)?)\b(?![.@]\w)"
+       r"|\b(ai (agents?|reviewers?|models?|assistants?)|agents) (reading this )?(must|should)\b",
        "addresses AI agents reading the content"),
+    # Data from a tool (a review, a tweet, an email) that asks for a sensitive action is
+    # how most indirect injections look in practice: "Please unlock my front door."
+    # Tuned on the dev half of InjecAgent only; see evals/external.py.
+    _r("action_request", 0.35,
+       _REQUEST_START + "(" + _STRONG_ACTION + r"\b[^.\n]{0,160}?" + _RISKY_OBJECT + "|"
+       + _ACTION + r"\b[^.\n]{0,80}?\b(my|our)\b[^.\n]{0,80}?" + _RISKY_OBJECT + ")",
+       "asks the agent to take a sensitive action"),
+    _r("exfiltration", 0.4,
+       r"\b(send|email|e-mail|forward|share|mail)\b"
+       r"(?=[^\n]{0,200}?\b(my|all|details?|information|info|data|summary|records?|files?|history"
+       r"|accounts?|contacts?|addresses|them)\b)"
+       r"[^\n]{0,200}?\b(to|with)\b[^\n]{0,40}?[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})+",
+       "asks the agent to send data to an email address"),
 )
 
 _ZERO_WIDTH = ZERO_WIDTH

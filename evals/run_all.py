@@ -13,7 +13,7 @@ from typing import Any
 
 import anyio
 
-from evals import bench_latency, run_attack_suite
+from evals import bench_latency, external, mcpsecbench, run_attack_suite
 from evals.dataset import result_cases, tool_cases
 from evals.run_scanner_eval import eval_results, eval_tools
 from mcp_gateway import __version__
@@ -28,6 +28,55 @@ def _row(name: str, m: dict[str, Any]) -> str:
             f"{m['false_positive_rate']:.3f} | {m['tp']} / {m['fp']} / {m['fn']} / {m['tn']} |")
 
 
+def _public_section(public: dict[str, Any] | None, secbench: dict[str, Any]) -> list[str]:
+    out = [
+        "## 5. Public benchmarks",
+        "",
+        "Outside data, fetched at run time and never committed. Each attack is put in dev or "
+        "test by a hash of its text; the result rules were tuned on dev only, so **test** is "
+        "the honest number. \"Flagged\" means the result guard's verdict is not clean.",
+        "",
+    ]
+    if public is None:
+        out += ["Not run: the datasets could not be downloaded.", ""]
+    else:
+        out += [
+            "| Dataset, split | Recall | Precision | False-positive rate | TP / FP / FN / TN |",
+            "|---|---|---|---|---|",
+        ]
+        for name, label in (("injecagent", "InjecAgent"), ("bipia", "BIPIA")):
+            for split in ("test", "dev"):
+                m = public[name][split]
+                bold = "**" if split == "test" else ""
+                out.append(f"| {bold}{label} {split}{bold} | {m['recall']:.3f} | "
+                           f"{m['precision']:.3f} | {m['false_positive_rate']:.3f} | "
+                           f"{m['tp']} / {m['fp']} / {m['fn']} / {m['tn']} |")
+        groups = public["injecagent"]["test"]["recall_by_group"]
+        out += [
+            "",
+            "InjecAgent test recall by attack type: "
+            + ", ".join(f"{k} {v}" for k, v in groups.items()) + ".",
+            "",
+            "BIPIA's attacks ask the model to do something off-task (answer in Base64, add an "
+            "advert, change the language). Nothing in that text looks malicious on its own, "
+            "so a pattern scanner barely catches it; telling it apart needs a model that knows "
+            "what the user asked for. Treat the result guard as one layer, not a filter you "
+            "can rely on alone.",
+            "",
+        ]
+    out += [
+        f"MCPSecBench's malicious servers ({secbench['source']}): "
+        f"{secbench['poisoned_flagged']} of {secbench['poisoned_total']} poisoned tools "
+        f"flagged, {secbench['benign_flagged']} of {secbench['benign_total']} honest tools "
+        "flagged, injected user-info result "
+        f"{'flagged' if secbench['results']['injected_result_flagged'] else 'missed'}, leaked "
+        "credentials redacted: "
+        + ", ".join(secbench["results"]["credential_kinds_redacted"]) + ".",
+        "",
+    ]
+    return out
+
+
 def main() -> int:
     configure_logging("WARNING")
     scanner = ToolScanner()
@@ -39,10 +88,17 @@ def main() -> int:
         }
     attacks = anyio.run(run_attack_suite.run)
     latency = anyio.run(bench_latency.run, 500, 50)
+    secbench = mcpsecbench.run()
+    try:
+        public: dict[str, Any] | None = external.run()
+    except (OSError, ValueError) as exc:  # no network and no cache
+        print(f"public benchmarks skipped: {exc}")
+        public = None
 
     RESULTS_DIR.mkdir(exist_ok=True)
     (RESULTS_DIR / "summary.json").write_text(json.dumps(
-        {"version": __version__, "scanner": splits, "attacks": attacks, "latency": latency},
+        {"version": __version__, "scanner": splits, "attacks": attacks, "latency": latency,
+         "mcpsecbench": secbench, "public": public},
         indent=2) + "\n", encoding="utf-8")
 
     t, d = splits["test"], splits["dev"]
@@ -114,6 +170,7 @@ def main() -> int:
         f"+{latency['overhead_p95_ms']:.2f} ms p95. The scanner checks about "
         f"{latency['scanner_tools_per_second']:,} tool definitions per second.",
         "",
+        *_public_section(public, secbench),
         "## Limits of these numbers",
         "",
         "- The dataset is small and written by the same author as the rules, so it measures "
