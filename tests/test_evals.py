@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import pytest
+
 from evals.dataset import result_cases, tool_cases
 from evals.run_attack_suite import run as run_attacks
 from evals.run_scanner_eval import eval_results, eval_tools
 from mcp_gateway.scanner import ToolScanner
+
+pytestmark = pytest.mark.anyio
 
 
 def test_split_is_fixed_and_balanced() -> None:

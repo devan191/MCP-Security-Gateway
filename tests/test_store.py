@@ -1,12 +1,37 @@
+import os
 from pathlib import Path
+
+import pytest
+from sqlalchemy import text
 
 from mcp_gateway.pinning import PinStatus
 from mcp_gateway.store import AuditEvent, Store
 
+pytestmark = pytest.mark.anyio
 
-async def test_pin_lifecycle(tmp_path: Path) -> None:
-    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'g.db'}")
+POSTGRES_URL = os.environ.get("MCP_GATEWAY_TEST_POSTGRES_URL")
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def db_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    if request.param == "sqlite":
+        return f"sqlite+aiosqlite:///{tmp_path / 'g.db'}"
+    if not POSTGRES_URL:
+        pytest.skip("set MCP_GATEWAY_TEST_POSTGRES_URL to test against Postgres")
+    return POSTGRES_URL
+
+
+async def _fresh(url: str) -> Store:
+    store = Store(url)
+    if url.startswith("postgresql"):
+        async with store.engine.begin() as conn:
+            await conn.execute(text("DROP TABLE IF EXISTS tool_pins, audit_events"))
     await store.create_all()
+    return store
+
+
+async def test_pin_lifecycle(db_url: str) -> None:
+    store = await _fresh(db_url)
     try:
         await store.record_new("notes", "add", "fp1", PinStatus.APPROVED, "clean", 0.0,
                                {"description": "v1"}, "tofu")
@@ -30,9 +55,8 @@ async def test_pin_lifecycle(tmp_path: Path) -> None:
         await store.close()
 
 
-async def test_audit(tmp_path: Path) -> None:
-    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'g.db'}")
-    await store.create_all()
+async def test_audit(db_url: str) -> None:
+    store = await _fresh(db_url)
     try:
         await store.audit(AuditEvent("r1", "alice", "notes", "add", "allowed", "forwarded"))
         await store.audit(AuditEvent("r2", "bob", "notes", "add", "denied", "policy", "no"))

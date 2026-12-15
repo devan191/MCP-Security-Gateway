@@ -23,6 +23,8 @@ from servers.evil_server import build_server as build_evil
 from servers.notes_server import build_server as build_notes
 from tests.conftest import make_config
 
+pytestmark = pytest.mark.anyio
+
 ROOT = Path(__file__).resolve().parent.parent
 SECRET = "test-secret-that-is-long-enough-for-hs256"
 

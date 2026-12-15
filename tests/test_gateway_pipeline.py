@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
 from mcp import types as mt
 
 from mcp_gateway.pinning import PinStatus
 from tests.conftest import Harness
+
+pytestmark = pytest.mark.anyio
 
 
 def text(result: mt.CallToolResult) -> str:

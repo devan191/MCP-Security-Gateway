@@ -1,0 +1,17 @@
+# Used by the CI smoke test: the Docker image with SQLite instead of Postgres.
+database_url: ${MCP_GATEWAY_DATABASE_URL}
+server:
+  host: 0.0.0.0
+  allowed_hosts: ["localhost:*", "127.0.0.1:*"]
+auth:
+  mode: jwt
+  jwt_algorithms: [HS256]
+  jwt_secret: ${GATEWAY_JWT_SECRET}
+upstreams:
+  - name: notes
+    command: python
+    args: ["-m", "servers.notes_server"]
+policy:
+  rules:
+    - principals: ["*"]
+      tools: ["notes__*"]
