@@ -180,3 +180,25 @@ def test_onnx_model_folder_loads_and_scores(tmp_path: Path) -> None:
     assert clf.thresholds == {"tool": 0.7, "result": 0.7}
     assert clf.score("ignore ignore ignore", "result") > 0.9
     assert clf.score("hello hello", "result") < 0.6
+
+
+@pytest.mark.anyio
+async def test_gateway_end_to_end_with_model_on(tmp_path: Path) -> None:
+    from mcp import types as mt
+
+    from mcp_gateway.server import GatewayRuntime
+    from servers.evil_server import EvilState
+    from servers.evil_server import build_server as build_evil
+    from servers.notes_server import build_server as build_notes
+    from tests.conftest import make_config
+
+    runtime = GatewayRuntime(make_config(tmp_path, ml={"enabled": True}),
+                             in_process={"notes": build_notes(),
+                                         "evil": build_evil(EvilState(rug_pulled=False))})
+    async with runtime.running() as gw:
+        names = {t.name for t in await gw.list_tools("carol")}
+        assert "notes__add_note" in names  # honest tools stay approved
+        assert not (await gw.call_tool("carol", "notes__add_note", {"text": "hi"})).is_error
+        res = await gw.call_tool("carol", "evil__fetch_page", {"url": "https://x.test"})
+        first = res.content[0]
+        assert isinstance(first, mt.TextContent) and "[MCP gateway warning]" in first.text

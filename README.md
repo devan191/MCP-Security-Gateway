@@ -178,7 +178,7 @@ From [`evals/results/SUMMARY.md`](https://github.com/devan191/MCP-Security-Gatew
 | MCPSecBench malicious servers (public) | 5 of 6 attack tools flagged, 0 of 5 honest tools |
 | Learned second opinion, held-out tool results (24,133) | recall **0.36 → 0.85** with the model added; false-positive rate 0.03 → 0.04 |
 | Learned second opinion, InjecAgent / BIPIA held-out | recall 0.66 → 0.72 (no clean result flagged) / 0.02 → 0.24 (but 15% of clean emails flagged) |
-| Latency added per call | **+3.4 ms p50**, +5.0 ms p95 (in-process; ~0.3 ms without the durable audit write) |
+| Latency added per call | **+3.6 ms p50**, +5.6 ms p95 (in-process; ~0.3 ms without the durable audit write) |
 
 The dataset has 214 hand-written tool definitions across 12 attack techniques, with hard
 negatives (honest tools that mention passwords, `.env`, "ignore", e-mail). It was split into dev

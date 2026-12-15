@@ -1,6 +1,6 @@
 # Evaluation results
 
-Gateway 0.2.0, run 2026-12-15 on Python 3.12.3 (Linux).
+Gateway 0.3.0, run 2026-12-15 on Python 3.12.3 (Linux).
 Reproduce with `uv run python -m evals.run_all`.
 
 ## 1. Tool-poisoning scanner
@@ -63,10 +63,10 @@ Missed on test (kept here on purpose, not tuned away):
 
 | Path | p50 | p95 | p99 |
 |---|---|---|---|
-| direct | 0.53 ms | 0.85 ms | 1.02 ms |
-| via gateway | 3.89 ms | 5.89 ms | 8.61 ms |
+| direct | 0.58 ms | 0.95 ms | 2.19 ms |
+| via gateway | 4.14 ms | 6.58 ms | 8.68 ms |
 
-Overhead: **+3.36 ms p50**, +5.04 ms p95. The scanner checks about 4,651 tool definitions per second.
+Overhead: **+3.56 ms p50**, +5.63 ms p95. The scanner checks about 4,792 tool definitions per second.
 
 ## 5. Public benchmarks
 
@@ -107,7 +107,7 @@ Held-out split of the training corpus (unseen servers, attack templates, injecti
 
 False positives on 5,032 real tool definitions from MCP servers held out of training: rules 0.004, model 0.006.
 
-Time the built-in model adds (pure Python, one CPU core): 0.08 ms per tool definition (cached after the first scan), 0.11 ms per 1 KB result, 4.63 ms per 10 KB result (p50).
+Time the built-in model adds (pure Python, one CPU core): 0.08 ms per tool definition (cached after the first scan), 0.12 ms per 1 KB result, 4.8 ms per 10 KB result (p50).
 
 ## Limits of these numbers
 

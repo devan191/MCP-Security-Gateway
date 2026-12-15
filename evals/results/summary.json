@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "scanner": {
     "dev": {
       "tools": {
@@ -290,20 +290,20 @@
   "latency": {
     "calls": 500,
     "direct": {
-      "p50_ms": 0.528,
-      "p95_ms": 0.849,
-      "p99_ms": 1.025,
-      "mean_ms": 0.575
+      "p50_ms": 0.58,
+      "p95_ms": 0.949,
+      "p99_ms": 2.185,
+      "mean_ms": 0.648
     },
     "via_gateway": {
-      "p50_ms": 3.89,
-      "p95_ms": 5.889,
-      "p99_ms": 8.61,
-      "mean_ms": 4.16
+      "p50_ms": 4.145,
+      "p95_ms": 6.575,
+      "p99_ms": 8.684,
+      "mean_ms": 4.514
     },
-    "overhead_p50_ms": 3.362,
-    "overhead_p95_ms": 5.04,
-    "scanner_tools_per_second": 4651
+    "overhead_p50_ms": 3.565,
+    "overhead_p95_ms": 5.626,
+    "scanner_tools_per_second": 4792
   },
   "mcpsecbench": {
     "source": "https://github.com/AIS2Lab/MCPSecBench (MIT)",
@@ -699,12 +699,12 @@
     },
     "latency": {
       "result_1kb": {
-        "p50_ms": 0.11,
-        "p95_ms": 0.15
+        "p50_ms": 0.12,
+        "p95_ms": 0.2
       },
       "result_10kb": {
-        "p50_ms": 4.63,
-        "p95_ms": 5.51
+        "p50_ms": 4.8,
+        "p95_ms": 5.74
       },
       "tool_definition": {
         "p50_ms": 0.08,
