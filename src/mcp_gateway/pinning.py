@@ -31,14 +31,19 @@ def fingerprint(
     *,
     title: str | None = None,
     annotations: Mapping[str, Any] | None = None,
+    output_schema: Mapping[str, Any] | None = None,
 ) -> str:
-    body = {
+    body: dict[str, Any] = {
         "name": name,
         "title": title,
         "description": description or "",
         "inputSchema": dict(input_schema or {}),
         "annotations": dict(annotations or {}),
     }
+    # Added in 0.2.0. Only present when the tool has one, so tools without an output
+    # schema keep the fingerprints they were pinned with.
+    if output_schema is not None:
+        body["outputSchema"] = dict(output_schema)
     return hashlib.sha256(canonical_json(body).encode("utf-8")).hexdigest()
 
 
@@ -52,6 +57,7 @@ class PinRecord:
     scan_score: float
     definition: dict[str, Any]
     reason: str = ""
+    pending_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,8 @@ class PinDecision:
     status: PinStatus
     changed: bool
     reason: str
+    # The stored pin used an older fingerprint format; store the new one.
+    migrate: bool = False
 
 
 def decide_pin(
@@ -69,6 +77,7 @@ def decide_pin(
     new_fingerprint: str,
     scan_verdict: str,
     mode: Literal["tofu", "manual"],
+    legacy_fingerprint: str | None = None,
 ) -> PinDecision:
     """Pure decision function: easy to test, no I/O.
 
@@ -88,6 +97,11 @@ def decide_pin(
 
     if existing.fingerprint == new_fingerprint:
         return PinDecision(existing.status, False, existing.reason or "unchanged")
+    if legacy_fingerprint is not None and existing.fingerprint == legacy_fingerprint:
+        return PinDecision(existing.status, False, existing.reason or "unchanged", migrate=True)
+    if existing.pending_fingerprint == new_fingerprint:
+        # Already parked for review; don't record the same change again.
+        return PinDecision(existing.status, False, existing.reason)
 
     return PinDecision(
         PinStatus.PENDING, True, "definition changed since it was approved (possible rug pull)"

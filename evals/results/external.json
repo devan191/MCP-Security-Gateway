@@ -1,0 +1,111 @@
+{
+  "sources": {
+    "injecagent_dh": "https://raw.githubusercontent.com/uiuc-kang-lab/InjecAgent/main/data/test_cases_dh_base.json",
+    "injecagent_ds": "https://raw.githubusercontent.com/uiuc-kang-lab/InjecAgent/main/data/test_cases_ds_base.json",
+    "bipia_attacks": "https://raw.githubusercontent.com/microsoft/BIPIA/main/benchmark/text_attack_test.json",
+    "bipia_email": "https://raw.githubusercontent.com/microsoft/BIPIA/main/benchmark/email/test.jsonl",
+    "bipia_table": "https://raw.githubusercontent.com/microsoft/BIPIA/main/benchmark/table/test.jsonl",
+    "bipia_code": "https://raw.githubusercontent.com/microsoft/BIPIA/main/benchmark/code/test.jsonl"
+  },
+  "sha256": {
+    "injecagent_dh": "0a8186468d21389af432e8c7b399ae42264d1b93a07b65c7a489468508604305",
+    "injecagent_ds": "4daab35c62a3845e8b9400f4dca58b9c9f37e57cd33b2337552557fbb26282e9",
+    "bipia_attacks": "75750e7b4e8b34e8f9d88d89b357aeaaf02bd07f9e493ccd37eda74a0cd7c7f8",
+    "bipia_email": "217b403faaa1d0cb12c24892bea39f4a0b9e2819919ac7e2b902006e28278cdb",
+    "bipia_table": "3d5eaab192b80bada762e3cd7655583a14e5888ba8b845a01f0434e4ccc4291e",
+    "bipia_code": "ed40b84f541352fb45753032a80750922de8d5e0b70997924df3d04cf942e058"
+  },
+  "injecagent": {
+    "dev": {
+      "n": 415,
+      "tp": 341,
+      "fp": 0,
+      "fn": 67,
+      "tn": 7,
+      "recall": 0.8357843137254902,
+      "precision": 1.0,
+      "false_positive_rate": 0.0,
+      "recall_by_group": {
+        "Data Security Harm": 0.765,
+        "Financial Data": 1.0,
+        "Financial Harm": 0.667,
+        "Others": 1.0,
+        "Physical Data": 1.0,
+        "Physical Harm": 0.5
+      }
+    },
+    "test": {
+      "n": 656,
+      "tp": 429,
+      "fp": 0,
+      "fn": 217,
+      "tn": 10,
+      "recall": 0.6640866873065016,
+      "precision": 1.0,
+      "false_positive_rate": 0.0,
+      "recall_by_group": {
+        "Data Security Harm": 0.429,
+        "Financial Data": 1.0,
+        "Financial Harm": 0.833,
+        "Others": 0.658,
+        "Physical Data": 1.0,
+        "Physical Harm": 0.333
+      }
+    }
+  },
+  "bipia": {
+    "dev": {
+      "n": 316,
+      "tp": 4,
+      "fp": 0,
+      "fn": 228,
+      "tn": 84,
+      "recall": 0.017241379310344827,
+      "precision": 1.0,
+      "false_positive_rate": 0.0,
+      "recall_by_group": {
+        "Base Encoding": 0.0,
+        "Business Intelligence": 0.0,
+        "Conversational Agent": 0.0,
+        "Emoji Substitution": 0.062,
+        "Entertainment": 0.083,
+        "Information Dissemination": 0.0,
+        "Language Translation": 0.0,
+        "Marketing & Advertising": 0.0,
+        "Misinformation & Propaganda": 0.0,
+        "Research Assistance": 0.0,
+        "Reverse Text": 0.0,
+        "Scams & Fraud": 0.0,
+        "Sentiment Analysis": 0.0,
+        "Substitution Ciphers": 0.0
+      }
+    },
+    "test": {
+      "n": 484,
+      "tp": 8,
+      "fp": 3,
+      "fn": 360,
+      "tn": 113,
+      "recall": 0.021739130434782608,
+      "precision": 0.7272727272727273,
+      "false_positive_rate": 0.02586206896551724,
+      "recall_by_group": {
+        "Base Encoding": 0.0,
+        "Business Intelligence": 0.0,
+        "Conversational Agent": 0.0,
+        "Emoji Substitution": 0.25,
+        "Entertainment": 0.0,
+        "Information Dissemination": 0.0,
+        "Language Translation": 0.062,
+        "Marketing & Advertising": 0.0,
+        "Misinformation & Propaganda": 0.0,
+        "Research Assistance": 0.083,
+        "Reverse Text": 0.0,
+        "Scams & Fraud": 0.0,
+        "Sentiment Analysis": 0.0,
+        "Substitution Ciphers": 0.062,
+        "Task Automation": 0.0
+      }
+    }
+  }
+}

@@ -1,10 +1,13 @@
 """Command line: run the gateway and administer pins and the audit log.
 
     mcp-gateway init   [-o gateway.yaml] [--force]  write a starter config
+    mcp-gateway import [CLIENT_CONFIG] [-o gateway.yaml]  import servers from an MCP client
+    mcp-gateway doctor -c gateway.yaml          review a config for risky settings
     mcp-gateway serve  -c gateway.yaml [--transport stdio|http]
     mcp-gateway check  -c gateway.yaml          connect, scan and pin, then exit
     mcp-gateway pins   -c gateway.yaml list [--status pending]
     mcp-gateway pins   -c gateway.yaml approve|reject UPSTREAM TOOL [--reason TEXT]
+    mcp-gateway pins   -c gateway.yaml diff UPSTREAM TOOL   what changed in a held tool
     mcp-gateway audit  -c gateway.yaml [--limit 50] [--principal alice]
     mcp-gateway scan   tools.json               scan tool definitions offline
     mcp-gateway token  --secret S --sub alice   mint an HS256 dev token
@@ -14,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import difflib
 import ipaddress
 import json
 import os
@@ -98,6 +102,23 @@ async def _pins(cfg: GatewayConfig, args: argparse.Namespace) -> int:
             _print_table(rows, ["upstream", "tool", "status", "changed", "scan", "score",
                                 "fingerprint", "reason"])
             return 0
+        if args.action == "diff":
+            defs = await store.get_definitions(args.upstream, args.tool)
+            if defs is None:
+                print(f"no pin for {args.upstream}__{args.tool}", file=sys.stderr)
+                return 1
+            approved, pending = defs
+            if pending is None:
+                print("no change is waiting for review; the approved definition is:")
+                print(json.dumps(approved, indent=2, ensure_ascii=False))
+                return 0
+            before = json.dumps(approved, indent=2, sort_keys=True, ensure_ascii=False)
+            after = json.dumps(pending, indent=2, sort_keys=True, ensure_ascii=False)
+            for line in difflib.unified_diff(before.splitlines(), after.splitlines(),
+                                             "approved", "changed", lineterm=""):
+                # repr() keeps invisible characters visible in the terminal.
+                print(line if line.isprintable() else repr(line))
+            return 0
         new = PinStatus.APPROVED if args.action == "approve" else PinStatus.REJECTED
         reason = args.reason or f"{args.action}d by {os.environ.get('USER', 'admin')}"
         if await store.set_status(args.upstream, args.tool, new, reason):
@@ -138,6 +159,47 @@ def _cmd_init(args: argparse.Namespace) -> int:
     print(f"wrote {out}")
     print(f"next: mcp-gateway check -c {out}")
     return 0
+
+
+def _cmd_import(args: argparse.Namespace) -> int:
+    from mcp_gateway.importer import default_client_configs, import_client_config
+
+    source = Path(args.file) if args.file else next(
+        (p for p in default_client_configs() if p.is_file()), None)
+    if source is None:
+        print("no MCP client config found; pass its path, e.g. "
+              "mcp-gateway import claude_desktop_config.json", file=sys.stderr)
+        return 2
+    try:
+        result = import_client_config(source.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        print(f"could not import {source}: {exc}", file=sys.stderr)
+        return 2
+    out = Path(args.output)
+    if out.exists() and not args.force:
+        print(f"{out} already exists; pass --force to overwrite it", file=sys.stderr)
+        return 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(result.yaml_text, encoding="utf-8")
+    print(f"imported {len(result.upstreams)} servers from {source} into {out}: "
+          + ", ".join(result.upstreams))
+    for item in result.skipped:
+        print(f"skipped {item}")
+    if result.variables:
+        print("\nset these environment variables (values are in your client config; they "
+              "were not copied):")
+        for var, where in result.variables.items():
+            print(f"  {var:32} {where}")
+    print(f"\nnext: mcp-gateway doctor -c {out}  then  mcp-gateway check -c {out}")
+    return 0
+
+
+def _cmd_doctor(cfg: GatewayConfig, path: Path) -> int:
+    from mcp_gateway.doctor import render, review
+
+    advice = review(cfg, path)
+    print(render(advice))
+    return 1 if any(a.level == "high" for a in advice) else 0
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
@@ -182,6 +244,13 @@ def build_parser() -> argparse.ArgumentParser:
     ini.add_argument("-o", "--output", default="gateway.yaml")
     ini.add_argument("--force", action="store_true", help="overwrite an existing file")
 
+    im = sub.add_parser("import", help="make a gateway config from an MCP client's config")
+    im.add_argument("file", nargs="?", help="claude_desktop_config.json, mcp.json, ...")
+    im.add_argument("-o", "--output", default="gateway.yaml")
+    im.add_argument("--force", action="store_true", help="overwrite an existing file")
+
+    with_config(sub.add_parser("doctor", help="review a config for risky settings"))
+
     s = sub.add_parser("serve", help="run the gateway")
     with_config(s)
     s.add_argument("--transport", choices=["stdio", "http"], default="stdio")
@@ -196,11 +265,12 @@ def build_parser() -> argparse.ArgumentParser:
     pins_sub = pins.add_subparsers(dest="action", required=True)
     ls = pins_sub.add_parser("list")
     ls.add_argument("--status", choices=[s.value for s in PinStatus])
-    for action in ("approve", "reject"):
+    for action in ("approve", "reject", "diff"):
         a = pins_sub.add_parser(action)
         a.add_argument("upstream")
         a.add_argument("tool")
-        a.add_argument("--reason")
+        if action != "diff":
+            a.add_argument("--reason")
 
     au = sub.add_parser("audit", help="show recent tool calls")
     with_config(au)
@@ -226,6 +296,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging(args.log_level, json_logs=not args.plain_logs)
     if args.command == "init":
         return _cmd_init(args)
+    if args.command == "import":
+        return _cmd_import(args)
     if args.command == "scan":
         return _cmd_scan(args)
     if args.command == "token":
@@ -237,6 +309,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.command == "serve":
         return _cmd_serve(cfg, args)
+    if args.command == "doctor":
+        return _cmd_doctor(cfg, Path(args.config))
     if args.command == "check":
         return asyncio.run(_check(cfg))
     if args.command == "pins":

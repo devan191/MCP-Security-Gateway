@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import threading
 import time
 from typing import Any
 
@@ -34,15 +35,57 @@ def _scopes(claims: dict[str, Any]) -> list[str]:
     return []
 
 
+MAX_TOKEN_BYTES = 16_000
+
+
+class JwksKeys:
+    """Signing keys from the identity provider's JWKS endpoint.
+
+    A token with an unknown key id normally makes the client fetch the key set
+    again. Without a limit, anyone could make the gateway hammer the identity
+    provider by sending tokens with random key ids, so a refresh happens at most
+    once per ``min_refresh_seconds``.
+    """
+
+    def __init__(self, url: str, *, min_refresh_seconds: float = 60.0, timeout: float = 5.0,
+                 clock: Any = time.monotonic) -> None:
+        self._client = jwt.PyJWKClient(url, cache_keys=False, cache_jwk_set=True,
+                                       lifespan=300, timeout=int(timeout))
+        self._min_refresh = min_refresh_seconds
+        self._clock = clock
+        self._last_refresh = float("-inf")
+        self._lock = threading.Lock()
+
+    def key_for(self, token: str) -> Any:
+        kid = jwt.get_unverified_header(token).get("kid")
+        with self._lock:
+            key = self._find(self._client.get_signing_keys(), kid)
+            if key is None and self._clock() - self._last_refresh >= self._min_refresh:
+                self._last_refresh = self._clock()
+                key = self._find(self._client.get_signing_keys(refresh=True), kid)
+        if key is None:
+            raise jwt.PyJWKClientError("no signing key matches the token's key id")
+        return key
+
+    @staticmethod
+    def _find(keys: list[jwt.PyJWK], kid: Any) -> Any:
+        if kid is None:
+            return keys[0].key if len(keys) == 1 else None
+        for k in keys:
+            if k.key_id == kid:
+                return k.key
+        return None
+
+
 class JwtTokenVerifier:
     def __init__(self, config: AuthConfig) -> None:
         self.config = config
         self.audience = config.audience or config.resource_url
-        self._jwks = jwt.PyJWKClient(config.jwks_url, cache_keys=True) if config.jwks_url else None
+        self._jwks = JwksKeys(config.jwks_url) if config.jwks_url else None
 
     def _decode(self, token: str) -> dict[str, Any]:
         if self._jwks is not None:
-            key: Any = self._jwks.get_signing_key_from_jwt(token).key
+            key: Any = self._jwks.key_for(token)
         else:
             assert self.config.jwt_secret is not None
             key = self.config.jwt_secret
@@ -52,16 +95,21 @@ class JwtTokenVerifier:
             algorithms=self.config.jwt_algorithms,
             audience=self.audience,
             issuer=self.config.issuer_url,
-            options={"require": ["exp", "sub"]},
+            options={"require": ["exp", "sub", "iss", "aud"]},
             leeway=30,
         )
+        if not isinstance(claims.get("sub"), str) or not claims["sub"].strip():
+            raise jwt.InvalidTokenError("sub must be a non-empty string")
         return claims
 
     async def verify_token(self, token: str) -> AccessToken | None:
+        if len(token) > MAX_TOKEN_BYTES:
+            log.info("rejected bearer token", extra={"error": "token too large"})
+            return None
         try:
             # JWKS lookups do blocking HTTP, so keep them off the event loop.
             claims = await anyio.to_thread.run_sync(self._decode, token)
-        except jwt.PyJWTError as exc:
+        except (jwt.PyJWTError, ValueError) as exc:
             log.info("rejected bearer token", extra={"error": type(exc).__name__})
             return None
         return AccessToken(
@@ -82,14 +130,19 @@ class StaticTokenVerifier:
         self.scopes = list(config.required_scopes)
 
     async def verify_token(self, token: str) -> AccessToken | None:
+        if len(token) > MAX_TOKEN_BYTES:
+            return None
+        match: str | None = None
+        # Compare against every token so the time taken doesn't reveal which one matched.
         for known, principal in self.tokens.items():
             if hmac.compare_digest(known.encode(), token.encode()):
-                return AccessToken(
-                    token=token, client_id=principal, scopes=self.scopes,
-                    expires_at=int(time.time()) + 3600, resource=self.resource,
-                    subject=principal,
-                )
-        return None
+                match = principal
+        if match is None:
+            return None
+        return AccessToken(
+            token=token, client_id=match, scopes=self.scopes,
+            expires_at=int(time.time()) + 3600, resource=self.resource, subject=match,
+        )
 
 
 def mint_dev_token(

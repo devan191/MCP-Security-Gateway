@@ -43,6 +43,7 @@ class Upstream:
     client: Client | None = None
     tools: list[mt.Tool] = field(default_factory=list)
     last_error: str = ""
+    slots: anyio.Semaphore = field(default_factory=lambda: anyio.Semaphore(16))
 
     @property
     def name(self) -> str:
@@ -77,11 +78,13 @@ class UpstreamManager:
             c.name: Upstream(
                 config=c,
                 breaker=CircuitBreaker(limits.breaker_failures, limits.breaker_cooldown_seconds),
+                slots=anyio.Semaphore(limits.max_concurrent_calls),
             )
             for c in configs
             if c.enabled
         }
         self._stack = AsyncExitStack()
+        self._max_tools = limits.max_tools_per_upstream
 
     async def __aenter__(self) -> UpstreamManager:
         await self._stack.__aenter__()
@@ -125,13 +128,17 @@ class UpstreamManager:
             raise UpstreamUnavailable(f"upstream {name!r} is not connected: {up.last_error}")
         tools: list[mt.Tool] = []
         cursor: str | None = None
+        seen_cursors: set[str] = set()
         with anyio.fail_after(up.config.timeout_seconds):
-            while True:
+            # A hostile or broken upstream could page forever; stop at a cursor seen before,
+            # after 100 pages, or once there are more tools than the gateway will expose.
+            for _ in range(100):
                 page = await up.client.list_tools(cursor=cursor, cache_mode="bypass")
                 tools.extend(page.tools)
                 cursor = page.next_cursor
-                if not cursor:
+                if not cursor or cursor in seen_cursors or len(tools) > self._max_tools:
                     break
+                seen_cursors.add(cursor)
         up.tools = tools
         return tools
 
@@ -143,7 +150,8 @@ class UpstreamManager:
             raise UpstreamUnavailable(f"upstream {name!r} is failing; circuit breaker is open")
         try:
             with anyio.fail_after(up.config.timeout_seconds):
-                result = await up.client.call_tool(tool, arguments)
+                async with up.slots:
+                    result = await up.client.call_tool(tool, arguments)
         except Exception:
             up.breaker.record_failure()
             raise

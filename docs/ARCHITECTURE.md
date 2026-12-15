@@ -20,21 +20,31 @@
 tools/call notes__add_note {text}
   │
   ├─ 1 rate limit      per principal, token bucket              → denied: rate_limit
-  ├─ 2 resolve         split on "__", look up the catalog       → denied: resolve
-  ├─ 3 pin status      only approved tools run                  → denied: pinning
-  ├─ 4 policy          deny wins, then allow, then default      → denied: policy
-  ├─ 5 DLP             secret formats in any string argument    → denied: dlp
-  ├─ 6 schema          the tool's own inputSchema + size limit  → denied: validation
-  ├─ 7 forward         upstream's own credentials, timeout,     → error: upstream
-  │                    circuit breaker
-  ├─ 8 result size     max_result_bytes                         → denied: result_size
-  ├─ 9 result guard    scan text and structured content         → annotated or denied
+  ├─ 2 shape           argument bytes and nesting depth         → denied: validation
+  ├─ 3 resolve         split on "__", look up the catalog       → denied: resolve
+  ├─ 4 pin status      only approved tools run                  → denied: pinning
+  ├─ 5 policy          deny wins, then allow, then default;     → denied: policy
+  │                    argument rules see decoded forms; rules
+  │                    can match tool annotations
+  ├─ 6 DLP             secret formats and secret-named          → denied: dlp
+  │                    arguments, also inside base64
+  ├─ 7 SSRF            URLs and hosts that point inside         → denied: ssrf
+  ├─ 8 schema          the tool's own inputSchema, local $refs  → denied: validation
+  │                    only, cached
+  ├─ 9 flows           untrusted + private data, then a sink    → denied: flow (or a warning)
+  ├─ 10 forward        upstream's own credentials, timeout,     → error: upstream
+  │                    circuit breaker, concurrency cap
+  ├─ 11 result size    the whole result, images included        → denied: result_size
+  ├─ 12 redaction      secrets in result text → [REDACTED:kind]
+  ├─ 13 result guard   scan text, embedded resources, links     → annotated or denied;
+  │                                                               a flagged result taints the flow
   └─ audit             one row per call, whatever the outcome
 ```
 
 The order is deliberate. Cheap checks that need no upstream come first. Policy runs before DLP
 so that a call nobody may make is refused without inspecting its arguments. Schema validation
-runs last before forwarding so that DLP sees the raw arguments, even if they're malformed.
+runs after DLP and SSRF so that they see the raw arguments, even if they're malformed. The flow
+check comes last before forwarding because it records what the session has touched.
 
 Every refusal is a normal `CallToolResult` with `isError: true` and a sentence the model can
 read. Protocol errors are kept for protocol problems.

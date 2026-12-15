@@ -45,11 +45,15 @@ Run these before you push. CI runs the same, plus a Windows test job and a Docke
 uv run pytest                       # set MCP_GATEWAY_TEST_POSTGRES_URL to include Postgres
 uv run ruff check .
 uv run mypy                         # strict
-uv run python -m evals.run_all      # regenerate evals/results/
+uv run python -m evals.run_all      # regenerate evals/results/ (downloads public benchmarks)
+uv run python -m evals.external --offline   # public benchmarks from evals/.cache only
+HYPOTHESIS_PROFILE=deep uv run pytest tests/test_fuzz.py   # longer fuzzing run
 ```
 
 Tune scanner rules on the dev split only (`evals/data`, split by `evals/dataset.py`), then report
 the held-out test numbers. `tests/test_evals.py` fails if they drop below the published floor.
+The public benchmarks (InjecAgent, BIPIA) are downloaded at run time and never committed:
+InjecAgent has no licence and BIPIA's contexts carry their own. Commit only aggregate numbers.
 
 ## Docker
 

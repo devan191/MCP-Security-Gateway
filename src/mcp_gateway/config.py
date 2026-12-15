@@ -14,9 +14,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 
+from mcp_gateway.flows import FlowsConfig
 from mcp_gateway.policy import PolicyConfig
+from mcp_gateway.strict import StrictModel
 
 _ENV_REF = re.compile(r"\$\{([A-Z0-9_]+)(?::-([^}]*))?\}")
 _NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -63,7 +65,7 @@ def _substitute_env(value: Any, builtins: Mapping[str, str] | None = None) -> An
     return value
 
 
-class UpstreamConfig(BaseModel):
+class UpstreamConfig(StrictModel):
     """One MCP server behind the gateway.
 
     The gateway authenticates to an upstream with its *own* credentials
@@ -107,14 +109,14 @@ class UpstreamConfig(BaseModel):
         return self
 
 
-class ScannerConfig(BaseModel):
+class ScannerConfig(StrictModel):
     enabled: bool = True
     suspicious_threshold: float = Field(default=0.35, ge=0, le=1)
     malicious_threshold: float = Field(default=0.6, ge=0, le=1)
     max_description_chars: int = Field(default=2000, gt=0)
 
 
-class PinningConfig(BaseModel):
+class PinningConfig(StrictModel):
     """How new and changed tools are treated.
 
     * ``tofu`` (trust on first use): a new tool that scans clean is approved
@@ -129,30 +131,64 @@ class PinningConfig(BaseModel):
     resync_seconds: float = Field(default=60.0, ge=0)
 
 
-class LimitsConfig(BaseModel):
+class LimitsConfig(StrictModel):
     calls_per_minute: int = Field(default=60, gt=0)
     burst: int = Field(default=20, gt=0)
     max_argument_bytes: int = Field(default=64_000, gt=0)
+    # Deeper nesting than this is refused before any other check reads the arguments.
+    max_argument_depth: int = Field(default=32, gt=0, le=256)
     max_result_bytes: int = Field(default=1_000_000, gt=0)
+    # Size cap for an HTTP request body, checked while it streams in.
+    max_request_bytes: int = Field(default=4_000_000, gt=0)
+    # Calls in flight to one upstream at a time; more wait in line.
+    max_concurrent_calls: int = Field(default=16, gt=0)
+    # An upstream listing more tools than this keeps only the first ones.
+    max_tools_per_upstream: int = Field(default=500, gt=0)
     breaker_failures: int = Field(default=5, gt=0)
     breaker_cooldown_seconds: float = Field(default=30.0, gt=0)
 
 
-class DlpConfig(BaseModel):
-    """Block calls whose arguments carry secrets out of the system."""
+class DlpConfig(StrictModel):
+    """Keep secrets from leaving through tool arguments or reaching the model in results."""
 
     enabled: bool = True
     block_on_secret: bool = True
+    # Also block high-entropy values in arguments named like password, token or api_key.
+    check_argument_names: bool = True
+    # Replace secrets in tool results with [REDACTED:kind] before the model sees them.
+    redact_results: bool = True
+    # Tools (upstream__tool patterns) that are meant to receive secrets, e.g. a vault.
+    allow_tools: list[str] = Field(default_factory=list)
 
 
-class ResultGuardConfig(BaseModel):
+class SsrfConfig(StrictModel):
+    """Refuse URL arguments that point at private networks or cloud metadata."""
+
+    enabled: bool = True
+    # Host patterns that may be reached even though they look internal.
+    allow_hosts: list[str] = Field(default_factory=list)
+    # Extra host patterns to refuse.
+    deny_hosts: list[str] = Field(default_factory=list)
+    # Also resolve host names and refuse ones that point at private addresses.
+    resolve_dns: bool = False
+    # Tools (upstream__tool patterns) that are meant to reach local services.
+    exempt_tools: list[str] = Field(default_factory=list)
+
+
+class ResultGuardConfig(StrictModel):
     """Flag tool results that look like prompt injection."""
 
     enabled: bool = True
     mode: Literal["annotate", "block"] = "annotate"
 
 
-class AuthConfig(BaseModel):
+_SUPPORTED_ALGORITHMS = {
+    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA",
+    "HS256", "HS384", "HS512",
+}
+
+
+class AuthConfig(StrictModel):
     """Sign-in for HTTP clients. stdio clients are the local user."""
 
     mode: Literal["none", "static", "jwt"] = "none"
@@ -169,14 +205,39 @@ class AuthConfig(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> AuthConfig:
-        if self.mode == "jwt" and not (self.jwks_url or self.jwt_secret):
-            raise ValueError("auth.mode=jwt needs jwks_url or jwt_secret")
-        if self.mode == "static" and not self.static_tokens:
-            raise ValueError("auth.mode=static needs static_tokens")
+        if self.mode == "jwt":
+            if not (self.jwks_url or self.jwt_secret):
+                raise ValueError("auth.mode=jwt needs jwks_url or jwt_secret")
+            if self.jwks_url and self.jwt_secret:
+                raise ValueError("auth: set jwks_url or jwt_secret, not both")
+            if not self.jwt_algorithms:
+                raise ValueError("auth.jwt_algorithms must not be empty")
+            unknown = [a for a in self.jwt_algorithms if a not in _SUPPORTED_ALGORITHMS]
+            if unknown:
+                raise ValueError(f"auth.jwt_algorithms: unsupported or unsafe {unknown} "
+                                 f"(allowed: {sorted(_SUPPORTED_ALGORITHMS)})")
+            hmac_algs = [a for a in self.jwt_algorithms if a.startswith("HS")]
+            if self.jwks_url and hmac_algs:
+                # Mixing a public-key source with HMAC invites algorithm-confusion attacks.
+                raise ValueError("auth: HS* algorithms can't be used with jwks_url")
+            if self.jwt_secret is not None:
+                if len(hmac_algs) != len(self.jwt_algorithms):
+                    raise ValueError("auth: jwt_secret works only with HS256/HS384/HS512")
+                if len(self.jwt_secret.encode()) < 32:
+                    raise ValueError("auth.jwt_secret must be at least 32 bytes")
+            if self.jwks_url and not self.jwks_url.startswith(("https://", "http://localhost",
+                                                               "http://127.0.0.1")):
+                raise ValueError("auth.jwks_url must use https")
+        if self.mode == "static":
+            if not self.static_tokens:
+                raise ValueError("auth.mode=static needs static_tokens")
+            short = [p for t, p in self.static_tokens.items() if len(t) < 24]
+            if short:
+                raise ValueError(f"auth.static_tokens for {short} are shorter than 24 characters")
         return self
 
 
-class ServerConfig(BaseModel):
+class ServerConfig(StrictModel):
     host: str = "127.0.0.1"
     port: int = 8000
     public_url: str = "http://localhost:8000/mcp"
@@ -186,9 +247,15 @@ class ServerConfig(BaseModel):
     )
     # Identity used for stdio clients (one local user owns the process).
     local_principal: str = "local"
+    # Serve Prometheus metrics at /metrics. With metrics_token set, scrapers must send
+    # "Authorization: Bearer <token>".
+    metrics: bool = True
+    metrics_token: str | None = None
+    # Include upstream names and errors in /health (they can reveal internal details).
+    health_details: bool = False
 
 
-class GatewayConfig(BaseModel):
+class GatewayConfig(StrictModel):
     database_url: str = "sqlite+aiosqlite:///gateway.db"
     server: ServerConfig = Field(default_factory=ServerConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
@@ -198,6 +265,8 @@ class GatewayConfig(BaseModel):
     pinning: PinningConfig = Field(default_factory=PinningConfig)
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
     dlp: DlpConfig = Field(default_factory=DlpConfig)
+    ssrf: SsrfConfig = Field(default_factory=SsrfConfig)
+    flows: FlowsConfig = Field(default_factory=FlowsConfig)
     result_guard: ResultGuardConfig = Field(default_factory=ResultGuardConfig)
 
     @model_validator(mode="after")

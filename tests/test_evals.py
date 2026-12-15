@@ -32,3 +32,13 @@ async def test_attack_suite_passes() -> None:
     rows = await run_attacks()
     failed = [r["scenario"] for r in rows if not r["passed"]]
     assert not failed, failed
+
+
+def test_mcpsecbench_cases_run_offline() -> None:
+    from evals import mcpsecbench
+
+    out = mcpsecbench.run()
+    assert out["poisoned_total"] == 6 and out["benign_total"] == 5
+    assert out["benign_flagged"] == 0
+    assert not out["results"]["password_left_in_output"]
+    assert not out["results"]["api_key_left_in_output"]

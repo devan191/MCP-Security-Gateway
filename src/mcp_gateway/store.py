@@ -92,6 +92,7 @@ class Store:
             upstream=row.upstream, tool=row.tool, fingerprint=row.fingerprint,
             status=PinStatus(row.status), scan_verdict=row.scan_verdict,
             scan_score=row.scan_score, definition=row.definition, reason=row.reason,
+            pending_fingerprint=row.pending_fingerprint,
         )
 
     async def get_pin(self, upstream: str, tool: str) -> PinRecord | None:
@@ -141,6 +142,24 @@ class Store:
             row.scan_score = score
             row.reason = reason
             row.updated_at = _now()
+
+    async def migrate_fingerprint(self, upstream: str, tool: str, fp: str,
+                                  definition: dict[str, Any]) -> None:
+        """Store a pin's fingerprint in the current format (the definition is unchanged)."""
+        async with self._sessions() as s, s.begin():
+            row = await s.get(ToolPinRow, (upstream, tool))
+            if row is not None:
+                row.fingerprint = fp
+                row.definition = definition
+
+    async def get_definitions(self, upstream: str, tool: str
+                              ) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
+        """The approved definition and the one waiting for review, if any."""
+        async with self._sessions() as s:
+            row = await s.get(ToolPinRow, (upstream, tool))
+            if row is None:
+                return None
+            return row.definition, row.pending_definition
 
     async def set_status(self, upstream: str, tool: str, status: PinStatus, reason: str) -> bool:
         """Approve or reject. Approving a changed tool promotes its pending definition."""
