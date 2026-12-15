@@ -43,6 +43,20 @@ jobs:
           name: eval-results
           path: evals/results/
 
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Known vulnerabilities in runtime dependencies
+        run: |
+          uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt
+          uvx pip-audit -r requirements.txt --disable-pip --no-deps
+      - name: Fuzz deeper
+        run: uv run pytest tests/test_fuzz.py
+        env:
+          HYPOTHESIS_PROFILE: deep
+
   windows:
     runs-on: windows-latest
     steps:
