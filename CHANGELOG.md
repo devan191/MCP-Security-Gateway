@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (2026-12-15)
+## Unreleased
 
 First release.
 
@@ -13,3 +13,6 @@ First release.
 - `mcp-gateway` CLI: `serve`, `check`, `pins`, `audit`, `scan`, `token`.
 - Evaluation suite: labelled dataset with a fixed dev/test split, attack scenarios, latency.
 - Docker image, Compose stack with Postgres and Prometheus, GitHub Actions CI.
+- `mcp-gateway init` writes a starter config; a demo notes server ships with the package.
+- `${GATEWAY_PYTHON}` and `${CONFIG_DIR}` config variables.
+- PyPI packaging, MCP Registry entry (`server.json`) and a tag-triggered release workflow.

@@ -15,6 +15,9 @@ their tools under one namespace (`github__create_issue`), and puts a security pi
 each of them.
 
 [![CI](https://github.com/devan191/MCP-Security-Gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/devan191/MCP-Security-Gateway/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/mcp-security-gateway)](https://pypi.org/project/mcp-security-gateway/)
+
+<!-- mcp-name: io.github.devan191/mcp-security-gateway -->
 
 ## Why
 
@@ -53,7 +56,7 @@ opens attacks that ordinary API security doesn't cover:
 
 ## Results
 
-From [`evals/results/SUMMARY.md`](evals/results/SUMMARY.md), reproducible with
+From [`evals/results/SUMMARY.md`](https://github.com/devan191/MCP-Security-Gateway/blob/main/evals/results/SUMMARY.md), reproducible with
 `uv run python -m evals.run_all`:
 
 | Evaluation | Result |
@@ -72,18 +75,31 @@ and the result guard sit behind the scanner.
 
 ## Quick start
 
-Needs [uv](https://docs.astral.sh/uv/) and Python 3.12+.
+### Install from PyPI
+
+Needs [uv](https://docs.astral.sh/uv/) (or pip) and Python 3.12+.
+
+```bash
+uvx mcp-security-gateway init                         # writes a commented gateway.yaml
+uvx mcp-security-gateway check -c gateway.yaml        # connect, scan and pin the upstreams
+```
+
+`init` writes a config with a small demo notes server so it works straight away. Replace that
+upstream with the MCP servers you use. `pip install mcp-security-gateway` installs the same
+`mcp-gateway` command.
+
+### Run from a clone
 
 ```bash
 git clone https://github.com/devan191/MCP-Security-Gateway.git
 cd MCP-Security-Gateway
 uv sync
-cp gateway.example.yaml gateway.yaml      # Windows: copy gateway.example.yaml gateway.yaml
-uv run mcp-gateway check -c gateway.yaml  # connect, scan and pin the upstreams, then exit
+uv run mcp-gateway init                   # or: copy gateway.example.yaml, which adds an attack demo
+uv run mcp-gateway check -c gateway.yaml
 ```
 
-To see the gateway catch an attack, set `enabled: true` on the `evil` upstream in
-`gateway.yaml` and run `check` again:
+To see the gateway catch an attack, copy `gateway.example.yaml` to `gateway.yaml`, set
+`enabled: true` on the `evil` upstream and run `check` again:
 
 ```
 TOOL                 STATUS    SCAN       SCORE  FINDINGS
@@ -95,7 +111,20 @@ notes__add_note      approved  clean      0.00
 
 ### Use it from Claude Desktop or Claude Code (stdio)
 
-Claude Desktop, in `claude_desktop_config.json`:
+Claude Desktop, in `claude_desktop_config.json`, with the package from PyPI:
+
+```json
+{
+  "mcpServers": {
+    "gateway": {
+      "command": "uvx",
+      "args": ["mcp-security-gateway", "serve", "-c", "C:\\path\\to\\gateway.yaml"]
+    }
+  }
+}
+```
+
+Or from a clone:
 
 ```json
 {
@@ -108,6 +137,9 @@ Claude Desktop, in `claude_desktop_config.json`:
   }
 }
 ```
+
+Use the full path to `gateway.yaml`, because Claude Desktop doesn't start the gateway in your
+project folder. Paths inside the config can use `${CONFIG_DIR}`.
 
 Claude Code:
 
@@ -158,8 +190,8 @@ flowchart LR
 Tool sync runs at start-up and again every `pinning.resync_seconds`. Each tool is fingerprinted
 and scanned; new clean tools are approved on first use (or held, in `manual` mode), flagged or
 changed tools are held, and only approved tools that the caller's policy allows appear in
-`tools/list`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+`tools/list`. See [docs/ARCHITECTURE.md](https://github.com/devan191/MCP-Security-Gateway/blob/main/docs/ARCHITECTURE.md) and
+[docs/THREAT_MODEL.md](https://github.com/devan191/MCP-Security-Gateway/blob/main/docs/THREAT_MODEL.md).
 
 ## Project layout
 
@@ -178,20 +210,54 @@ src/mcp_gateway/
   store.py        pins and audit log (SQLAlchemy, SQLite or Postgres)
   config.py       YAML config with ${ENV} secrets, validated by Pydantic
   cli.py          the mcp-gateway command
-servers/          a demo notes server and a deliberately malicious server
+  demo/notes.py   a small honest MCP server that ships with the package
+  starter.yaml    the config `mcp-gateway init` writes
+servers/          a deliberately malicious demo server (repo only)
 evals/            labelled data, scanner eval, attack suite, latency benchmark
 tests/            unit, integration and end-to-end tests (stdio, HTTP, Postgres)
 deploy/           configs for Docker, CI and Prometheus
+scripts/          bump_version.py for releases
+server.json       the MCP Registry entry
 ```
 
 ## Development
 
 ```bash
-uv run pytest                       # 71 tests; set MCP_GATEWAY_TEST_POSTGRES_URL to include Postgres
+uv run pytest                       # set MCP_GATEWAY_TEST_POSTGRES_URL to include Postgres
 uv run ruff check .
 uv run mypy                         # strict
 uv run python -m evals.run_all      # regenerate evals/results/
 ```
+
+## Releasing
+
+The version lives in `src/mcp_gateway/__init__.py`. `server.json` and `CHANGELOG.md` must match
+it, which `tests/test_release.py` checks.
+
+To publish a new version:
+
+```bash
+uv run python scripts/bump_version.py 0.2.0   # sets the version everywhere, dates the changelog
+# write what changed under "## 0.2.0" in CHANGELOG.md, then:
+git commit -am "Release 0.2.0"
+git tag v0.2.0
+git push origin main v0.2.0
+```
+
+Pushing the tag runs `.github/workflows/release.yml`. It checks the tag matches the code, runs
+the tests, uploads to PyPI, publishes `server.json` to the MCP Registry and makes a GitHub
+release. A published version can't be replaced, so a fix goes out as the next version (0.2.1).
+Keep new work under a `## Unreleased` heading in the changelog until you release it.
+
+One-time setup, done once before the first release:
+
+1. Create a PyPI account and turn on two-factor sign-in.
+2. On PyPI, add a "pending trusted publisher" for the project `mcp-security-gateway`: owner
+   `devan191`, repository `MCP-Security-Gateway`, workflow `release.yml`, environment `pypi`.
+3. In this GitHub repository, create an environment called `pypi` (Settings > Environments).
+
+The MCP Registry needs no setup: the workflow signs in with the repository's GitHub identity, and
+the registry checks the `mcp-name` comment at the top of this README against `server.json`.
 
 ## Limits and roadmap
 
@@ -205,4 +271,4 @@ uv run python -m evals.run_all      # regenerate evals/results/
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/devan191/MCP-Security-Gateway/blob/main/LICENSE).

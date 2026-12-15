@@ -1,5 +1,6 @@
 """Command line: run the gateway and administer pins and the audit log.
 
+    mcp-gateway init   [-o gateway.yaml] [--force]  write a starter config
     mcp-gateway serve  -c gateway.yaml [--transport stdio|http]
     mcp-gateway check  -c gateway.yaml          connect, scan and pin, then exit
     mcp-gateway pins   -c gateway.yaml list [--status pending]
@@ -18,6 +19,7 @@ import json
 import os
 import sys
 from collections.abc import Sequence
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -121,6 +123,23 @@ async def _audit(cfg: GatewayConfig, args: argparse.Namespace) -> int:
         await store.close()
 
 
+def starter_config() -> str:
+    """The commented starter config that ``init`` writes, shipped inside the package."""
+    return (resources.files("mcp_gateway") / "starter.yaml").read_text(encoding="utf-8")
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    out = Path(args.output)
+    if out.exists() and not args.force:
+        print(f"{out} already exists; pass --force to overwrite it", file=sys.stderr)
+        return 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(starter_config(), encoding="utf-8")
+    print(f"wrote {out}")
+    print(f"next: mcp-gateway check -c {out}")
+    return 0
+
+
 def _cmd_scan(args: argparse.Namespace) -> int:
     data = json.loads(Path(args.file).read_text(encoding="utf-8"))
     tools = data.get("tools", data) if isinstance(data, dict) else data
@@ -158,6 +177,10 @@ def build_parser() -> argparse.ArgumentParser:
     def with_config(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("-c", "--config",
                         default=os.environ.get("MCP_GATEWAY_CONFIG", "gateway.yaml"))
+
+    ini = sub.add_parser("init", help="write a commented starter config")
+    ini.add_argument("-o", "--output", default="gateway.yaml")
+    ini.add_argument("--force", action="store_true", help="overwrite an existing file")
 
     s = sub.add_parser("serve", help="run the gateway")
     with_config(s)
@@ -201,6 +224,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     configure_logging(args.log_level, json_logs=not args.plain_logs)
+    if args.command == "init":
+        return _cmd_init(args)
     if args.command == "scan":
         return _cmd_scan(args)
     if args.command == "token":

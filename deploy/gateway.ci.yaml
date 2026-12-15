@@ -10,7 +10,7 @@ auth:
 upstreams:
   - name: notes
     command: python
-    args: ["-m", "servers.notes_server"]
+    args: ["-m", "mcp_gateway.demo.notes"]
 policy:
   rules:
     - principals: ["*"]

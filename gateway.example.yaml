@@ -1,6 +1,8 @@
 # MCP Security Gateway configuration.
 # Copy to gateway.yaml and edit. Any value can reference an environment
 # variable as ${NAME} or ${NAME:-default}; keep secrets out of this file.
+# ${GATEWAY_PYTHON} (the Python running the gateway) and ${CONFIG_DIR} (this file's
+# folder) are provided by the gateway. For a config outside this repo, run `mcp-gateway init`.
 
 database_url: ${MCP_GATEWAY_DATABASE_URL:-sqlite+aiosqlite:///gateway.db}
 
@@ -31,15 +33,15 @@ upstreams:
   # An honest demo server, started as a child process over stdio.
   - name: notes
     transport: stdio
-    command: python
-    args: ["-m", "servers.notes_server"]
+    command: ${GATEWAY_PYTHON}
+    args: ["-m", "mcp_gateway.demo.notes"]
     timeout_seconds: 30
 
   # A deliberately malicious demo server. Enable it to watch the gateway work:
   # `mcp-gateway check` will show its poisoned tool held for review.
   - name: evil
     transport: stdio
-    command: python
+    command: ${GATEWAY_PYTHON}
     args: ["-m", "servers.evil_server"]
     enabled: false
 

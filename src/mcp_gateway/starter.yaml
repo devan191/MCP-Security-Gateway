@@ -1,0 +1,97 @@
+# MCP Security Gateway configuration, written by `mcp-gateway init`.
+#
+# Values can reference environment variables as ${NAME} or ${NAME:-default}; keep secrets out
+# of this file. Two variables are provided by the gateway itself:
+#   ${CONFIG_DIR}      the folder this file is in
+#   ${GATEWAY_PYTHON}  the Python interpreter running the gateway
+#
+# Next steps:
+#   mcp-gateway check -c gateway.yaml        connect, scan and pin the upstreams
+#   mcp-gateway serve -c gateway.yaml        run it for an MCP client over stdio
+
+# SQLite next to this file. For a shared deployment use Postgres, e.g.
+# database_url: postgresql+asyncpg://gateway:${POSTGRES_PASSWORD}@db/gateway
+database_url: sqlite+aiosqlite:///${CONFIG_DIR}/gateway.db
+
+server:
+  host: 127.0.0.1
+  port: 8000
+  public_url: http://localhost:8000/mcp
+  allowed_hosts: ["localhost:*", "127.0.0.1:*"]
+  allowed_origins: ["http://localhost:*", "http://127.0.0.1:*"]
+  # Who a stdio client (or an HTTP client when auth.mode is none) is treated as.
+  local_principal: local
+
+auth:
+  # none for stdio and local use; jwt (jwks_url, or jwt_secret for development) for a shared
+  # HTTP deployment.
+  mode: none
+  issuer_url: https://auth.example.com
+  resource_url: http://localhost:8000/mcp
+
+upstreams:
+  # A small notes server that ships with the gateway, so this file works straight away.
+  # Replace it with the MCP servers you actually use.
+  - name: notes
+    transport: stdio
+    command: ${GATEWAY_PYTHON}
+    args: ["-m", "mcp_gateway.demo.notes"]
+
+  # A local server started with npx (needs Node.js):
+  # - name: files
+  #   transport: stdio
+  #   command: npx
+  #   args: ["-y", "@modelcontextprotocol/server-filesystem", "/path/you/allow"]
+
+  # A remote server over Streamable HTTP. The gateway uses its own credential for the
+  # upstream; the client's token is never forwarded.
+  # - name: github
+  #   transport: http
+  #   url: https://api.githubcopilot.com/mcp/
+  #   headers:
+  #     Authorization: Bearer ${GITHUB_TOKEN}
+
+policy:
+  # Nothing is allowed unless a rule allows it. Tool names are upstream__tool.
+  default: deny
+  groups:
+    admins: [local]
+  rules:
+    - description: everyone may read and add notes
+      principals: ["*"]
+      tools: ["notes__add_note", "notes__list_notes", "notes__search_notes"]
+    - description: only admins may delete notes
+      principals: ["group:admins"]
+      tools: ["notes__delete_note"]
+    - description: guardrail for every tool - no path traversal or cloud metadata URLs
+      principals: ["*"]
+      tools: ["*"]
+      effect: deny
+      deny_args:
+        path: ["(^|/)\\.\\.(/|$)"]
+        url: ["^https?://169\\.254\\.", "^file:"]
+
+scanner:
+  enabled: true
+  suspicious_threshold: 0.35
+  malicious_threshold: 0.6
+
+pinning:
+  # tofu: approve new tools that scan clean on first sight; manual: hold every new tool.
+  mode: tofu
+  resync_seconds: 60
+
+limits:
+  calls_per_minute: 60
+  burst: 20
+  max_argument_bytes: 64000
+  max_result_bytes: 1000000
+
+dlp:
+  enabled: true
+  block_on_secret: true
+
+result_guard:
+  enabled: true
+  # annotate: add a warning before suspicious results; block: refuse them.
+  mode: annotate
