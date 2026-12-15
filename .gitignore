@@ -12,3 +12,4 @@ build/
 .env
 .coverage
 htmlcov/
+evals/.cache/
