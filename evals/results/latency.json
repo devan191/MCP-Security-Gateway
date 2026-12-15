@@ -1,0 +1,18 @@
+{
+  "calls": 500,
+  "direct": {
+    "p50_ms": 0.441,
+    "p95_ms": 0.67,
+    "p99_ms": 0.876,
+    "mean_ms": 0.469
+  },
+  "via_gateway": {
+    "p50_ms": 3.32,
+    "p95_ms": 4.435,
+    "p99_ms": 5.77,
+    "mean_ms": 3.329
+  },
+  "overhead_p50_ms": 2.879,
+  "overhead_p95_ms": 3.765,
+  "scanner_tools_per_second": 9689
+}

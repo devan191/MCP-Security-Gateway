@@ -49,3 +49,15 @@ def test_nested_arguments_are_checked() -> None:
     d = engine().check_call("alice", "fs__read_file", {"path": "x", "extra": {"path": ".env"}})
     # deny_args applies to the named argument only; nested keys under other names don't match
     assert d.allowed
+
+
+def test_conditional_deny_is_a_guardrail() -> None:
+    e = PolicyEngine(PolicyConfig(rules=[
+        Rule(principals=["*"], tools=["web__*"]),
+        Rule(principals=["*"], tools=["*"], effect="deny",
+             deny_args={"url": [r"^http://169\.254\.", r"^file:"]}),
+    ]))
+    assert e.can_see("anyone", "web__fetch")
+    assert e.check_call("anyone", "web__fetch", {"url": "https://example.com"}).allowed
+    blocked = e.check_call("anyone", "web__fetch", {"url": "http://169.254.169.254/latest"})
+    assert not blocked.allowed and "url" in blocked.reason

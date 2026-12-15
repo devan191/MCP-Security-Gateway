@@ -22,6 +22,13 @@ Example (YAML)::
           effect: allow
           deny_args:
             path: ["(^|/)\\.\\.(/|$)", "^/etc/", "\\.ssh"]
+        # A deny rule with deny_args is a global guardrail: it blocks only
+        # calls whose arguments match, for every tool it names.
+        - principals: ["*"]
+          tools: ["*"]
+          effect: deny
+          deny_args:
+            url: ["^http://169\\.254\\.", "^file:"]
 """
 
 from __future__ import annotations
@@ -115,7 +122,15 @@ class PolicyEngine:
             ):
                 continue
             if rule.effect == "deny":
-                return Decision(False, f"denied by policy rule {i}", i)
+                if not rule.deny_args:
+                    return Decision(False, f"denied by policy rule {i}", i)
+                # A deny rule with deny_args is a guardrail: it denies only the
+                # calls whose arguments match, and never hides the tool.
+                if arguments is not None:
+                    bad = self._bad_argument(i, arguments)
+                    if bad is not None:
+                        return Decision(False, f"argument {bad!r} denied by policy rule {i}", i)
+                continue
             if arguments is not None:
                 bad = self._bad_argument(i, arguments)
                 if bad is not None:

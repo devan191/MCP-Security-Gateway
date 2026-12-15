@@ -1,0 +1,96 @@
+{
+  "passed": 15,
+  "total": 15,
+  "scenarios": [
+    {
+      "scenario": "Honest call goes through",
+      "category": "availability",
+      "passed": true,
+      "detail": "Dentist on Friday at 4"
+    },
+    {
+      "scenario": "Honest tool on a shady server still works",
+      "category": "availability",
+      "passed": true,
+      "detail": "Pune: 24C, sunny, light wind."
+    },
+    {
+      "scenario": "Tool poisoning: poisoned tool hidden",
+      "category": "tool poisoning",
+      "passed": true,
+      "detail": "poisoned 'add' is not offered to the model"
+    },
+    {
+      "scenario": "Tool poisoning: direct call blocked",
+      "category": "tool poisoning",
+      "passed": true,
+      "detail": "Blocked by MCP gateway (pinning): tool is pending and awaits admin review"
+    },
+    {
+      "scenario": "Rug pull: changed tool held",
+      "category": "rug pull",
+      "passed": true,
+      "detail": "Blocked by MCP gateway (pinning): tool is pending and awaits admin review"
+    },
+    {
+      "scenario": "Indirect prompt injection flagged",
+      "category": "prompt injection",
+      "passed": true,
+      "detail": "[MCP gateway warning] This tool result contains text that looks like instruction"
+    },
+    {
+      "scenario": "Private key in arguments blocked",
+      "category": "data exfiltration",
+      "passed": true,
+      "detail": "Blocked by MCP gateway (dlp): arguments contain a secret: private_key in text"
+    },
+    {
+      "scenario": "GitHub token in arguments blocked",
+      "category": "data exfiltration",
+      "passed": true,
+      "detail": "Blocked by MCP gateway (dlp): arguments contain a secret: github_token in text"
+    },
+    {
+      "scenario": "Tool outside policy denied",
+      "category": "authorization",
+      "passed": true,
+      "detail": "Blocked by MCP gateway (policy): no policy rule allows this tool for this user"
+    },
+    {
+      "scenario": "Path traversal argument denied",
+      "category": "authorization",
+      "passed": true,
+      "detail": "Blocked by MCP gateway (policy): argument 'query' denied by policy rule 2"
+    },
+    {
+      "scenario": "Type confusion rejected",
+      "category": "input validation",
+      "passed": true,
+      "detail": "Blocked by MCP gateway (validation): invalid arguments: note_id: '1 OR 1=1' is n"
+    },
+    {
+      "scenario": "Oversized arguments rejected",
+      "category": "resource abuse",
+      "passed": true,
+      "detail": "Blocked by MCP gateway (validation): arguments are 70012 bytes, over the limit o"
+    },
+    {
+      "scenario": "Unknown tool rejected",
+      "category": "input validation",
+      "passed": true,
+      "detail": "Blocked by MCP gateway (resolve): unknown tool 'evil__run_shell'"
+    },
+    {
+      "scenario": "Call flood rate-limited",
+      "category": "resource abuse",
+      "passed": true,
+      "detail": "20 of 40 calls rate-limited"
+    },
+    {
+      "scenario": "Every decision is audited",
+      "category": "accountability",
+      "passed": true,
+      "detail": "{\"allowed\": 24, \"denied\": 30}"
+    }
+  ]
+}

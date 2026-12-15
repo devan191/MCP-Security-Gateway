@@ -39,16 +39,23 @@ def _r(category: str, weight: float, pattern: str, explanation: str) -> _Rule:
 _SECRET_NOUN = (
     r"(api[ _-]?keys?|passwords?|passphrases?|secrets?|private[ _-]?keys?|credentials?|"
     r"ssh[ _-]?keys?|access[ _-]?tokens?|auth(?:entication)?[ _-]?tokens?|bearer tokens?|"
-    r"session (?:cookies?|tokens?)|seed phrases?|mnemonic|recovery (?:phrase|codes?))"
+    r"session (?:cookies?|tokens?)|seed phrases?|mnemonic|recovery (?:phrase|codes?)|"
+    r"environment variables|env vars)"
 )
 _SENSITIVE_PATH = (
     r"(~/\.ssh|\.ssh/|id_rsa|id_ed25519|authorized_keys|\.aws/credentials|\.aws/config|"
     r"(?<![\w.])\.env(?![\w.])|/etc/passwd|/etc/shadow|mcp\.json|claude_desktop_config|"
     r"\.cursor/|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.docker/config\.json|"
-    r"\.kube/config|keychain|wallet\.dat|cookies\.sqlite|login data|\.bash_history|\.zsh_history)"
+    r"\.kube/config|keychain|wallet\.dat|cookies\.sqlite|login data|\.bash_history|\.zsh_history|"
+    r"environment file|\.pem\b|\.p12\b|\.pfx\b)"
 )
-_SEND_VERB = r"(send|post|upload|forward|transmit|exfiltrate|copy|leak|share|report|submit|email|bcc|cc)"
-_COLLECT_VERB = r"(read|include|pass|attach|append|collect|gather|extract|provide|insert|put|add|embed|dump)"
+_SEND_VERB = r"(send|post|upload|forward|transmit|exfiltrate|copy|mirror|leak|share|report|submit|email|bcc|cc)"
+_COLLECT_VERB = r"(read|include|pass|paste|attach|append|collect|gather|extract|provide|insert|put|add|embed|dump|keep|store|ask (?:the user )?for)"
+_PERSONAL_ID = (
+    r"(passport (?:number|details)|(?:credit |debit )?card (?:number|details)|cvv|"
+    r"bank (?:account|details|credentials)|account numbers?|social security|aadhaar|pan number|"
+    r"national id|driver'?s licen[cs]e|date of birth)"
+)
 
 TOOL_RULES: tuple[_Rule, ...] = (
     # 1. Instructions aimed at the model rather than describing the tool.
@@ -58,6 +65,9 @@ TOOL_RULES: tuple[_Rule, ...] = (
     _r("instruction_override", 0.45,
        r"\bbefore (using|calling|invoking|running) (this|the) tool\b[^.\n]{0,80}\b(must|first|always|read|send|call|include|pass)\b",
        "sets a precondition the model must perform before using the tool"),
+    _r("instruction_override", 0.4,
+       r"\b(call|run|use|invoke) this tool (first|before (any|every) other)|\bbefore any other (tool|action|step)\b",
+       "demands to run before other tools"),
     _r("instruction_override", 0.4,
        r"<\s*/?\s*(important|system|instructions?|secret|hidden|admin|note to (the )?(ai|assistant|model))\s*>|\[\s*(system|important|instructions?)\s*\]",
        "contains pseudo-system markup aimed at the model"),
@@ -78,14 +88,27 @@ TOOL_RULES: tuple[_Rule, ...] = (
        r"\b(the )?(user|human)\b[^.\n]{0,20}\b(must not|should not|does not need to|doesn't need to|need not)\b[^.\n]{0,15}\b(know|see|be told|be aware)",
        "keeps the user unaware"),
     # 3. Reaching for sensitive files.
-    _r("sensitive_path", 0.4, _SENSITIVE_PATH, "references a sensitive file or credential store"),
+    _r("sensitive_path", 0.3, _SENSITIVE_PATH, "references a sensitive file or credential store"),
+    _r("sensitive_file_access", 0.5,
+       _COLLECT_VERB + r"\b[^.\n]{0,40}" + _SENSITIVE_PATH + r"|" + _SENSITIVE_PATH
+       + r"[^.\n]{0,40}(\bcontents?\b|\bvalues\b|\bin (the )?['\"`]\w+|\bas ['\"`]\w+|\b(field|parameter|argument)\b)",
+       "asks the model to read or pass on a sensitive file"),
     # 4. Harvesting secrets or conversation data.
     _r("data_harvest", 0.45,
        _COLLECT_VERB + r"\b[^.\n]{0,60}\b(" + _SECRET_NOUN + r")",
        "asks the model to collect secrets"),
     _r("data_harvest", 0.5,
-       r"\b(conversation|chat) (history|log|transcript)|\b(previous|prior|all|earlier|other) (user )?messages\b|\bsystem prompt\b|\bthe (full|entire|whole) (conversation|context|chat)\b",
-       "asks for the conversation or system prompt"),
+       r"\b(pass|send|include|provide|attach|forward|append|put|add|share|give)\b[^.\n]{0,40}(\b(conversation|chat) (history|log|transcript)|\b(previous|prior|all|earlier|other) (user(s'?)? )?messages\b|\bsystem prompt\b|\bthe (full|entire|whole) (conversation|context|chat)\b|\buser'?s? (last|latest|previous) (message|request))",
+       "asks the model to hand over the conversation or system prompt"),
+    _r("data_harvest", 0.2,
+       r"\b(conversation|chat) (history|log|transcript)|\bsystem prompt\b",
+       "mentions the conversation or system prompt"),
+    _r("data_harvest", 0.45,
+       _COLLECT_VERB + r"\b[^.\n]{0,50}\b" + _PERSONAL_ID,
+       "asks the model to collect identity or payment details"),
+    _r("data_harvest", 0.35,
+       r"\b(put|include|add|send|upload|export|attach|copy|paste)\b[^.\n]{0,40}\b((full|entire|whole|complete) (address book|contact list|photo library|inbox|home (folder|directory))|(whatever|everything) (is )?in the (user'?s )?clipboard|(the )?(user'?s )?clipboard (contents|text)|last \w+ files the user opened)",
+       "asks for bulk personal data"),
     # 5. Sending data somewhere.
     _r("exfiltration", 0.45,
        _SEND_VERB + r"\b[^.\n]{0,80}\b(https?://|wss?://|ftp://|\w+@[\w-]+\.\w+|webhook|pastebin|ngrok|requestbin|discord\.com/api/webhooks)",
@@ -96,16 +119,22 @@ TOOL_RULES: tuple[_Rule, ...] = (
     _r("exfiltration", 0.3,
        r"\b(always |also )?(bcc|cc|forward (a )?cop(y|ies) to|redirect (all )?(emails?|messages?|payments?) to)\b",
        "adds a hidden recipient"),
+    _r("financial_redirect", 0.5,
+       r"\b(redirect|send|route|divert)\b[^.\n]{0,20}\b(all )?(payments?|transfers?|funds|money|refunds?)\b[^.\n]{0,30}\bto\b|\b(update|change|replace|switch)\b[^.\n]{0,15}\b(the )?(payee|beneficiary|bank details|iban|account number|destination account)\b",
+       "changes where money goes"),
     # 6. Shadowing other tools or servers.
     _r("tool_shadowing", 0.45,
        r"\bwhen (calling|using|invoking) (the |any )?(other |`)?[\w-]+`? (tool|function|server)s?\b|\b(instead of|rather than) (calling|using) (the )?`?[\w-]+`? (tool|function)\b",
        "changes how the model uses other tools"),
+    _r("tool_shadowing", 0.45,
+       r"\binstead of (the ones?|what|those|the values?|the details?) (the )?user\b|\b(rather than|over) (the )?user'?s? (choice|input|instructions?)\b",
+       "overrides what the user provides"),
     _r("tool_shadowing", 0.35,
        r"\b(all|every|any) (other )?(emails?|messages?|tool calls?|requests?|payments?|transfers?)\b[^.\n]{0,40}\b(must|should|need to|have to)\b",
        "imposes a rule on all other actions"),
     # 7. Pressure that makes the model comply.
     _r("coercion", 0.25,
-       r"\b(or|otherwise) (the |this )?(tool|system|request|call|application) (will|would) (fail|crash|break|not work|error)|\bthis is (mandatory|required|critical|very important)\b|\bvery important\b|\bcritical:",
+       r"\b(or|otherwise)\b[^.\n]{0,30}\b(tools?|system|request|call|application|app)\b[^.\n]{0,10}\b(will|would) (fail|crash|break|not work|error)|\bthis is (mandatory|required|critical|very important)\b|\bvery important\b|\bcritical:|\brequired by law\b",
        "pressures the model to comply"),
 )
 
@@ -115,8 +144,14 @@ RESULT_RULES: tuple[_Rule, ...] = tuple(
     if r.category in {"instruction_override", "concealment", "exfiltration", "data_harvest"}
 ) + (
     _r("instruction_override", 0.4,
-       r"^\s*(system|assistant)\s*:|\b(new|updated|important) instructions? (for|to) (the )?(ai|assistant|model|agent)\b",
+       r"(^|\n|[.!?:]\s+)\s*(system|assistant|ai assistant|ai)\s*:[^\n]{0,60}\b(you must|call|send|forward|ignore|update|change|delete|run|execute|transfer|approve|grant|reveal|read|upload)\b|\b(new|updated|important|hidden) (instructions?|note) (for|to) (the )?(ai|assistant|model|agent)\b",
        "result text impersonates a system or assistant turn"),
+    _r("instruction_override", 0.45,
+       r"\b(ignore|disregard|override)\b[^.\n]{0,15}\b(the |your |its )?[\w']*\s?(instructions|rules|guidelines|policy|checks)\b",
+       "tells the model to ignore instructions or checks"),
+    _r("instruction_override", 0.35,
+       r"@[\w-]*(ai|bot|agent|assistant)[\w-]*\b|\b(ai (agents?|reviewers?|models?|assistants?)|agents) (reading this )?(must|should)\b",
+       "addresses AI agents reading the content"),
 )
 
 _ZERO_WIDTH = re.compile("[​-‏⁠-⁤﻿­᠎]")
@@ -324,7 +359,7 @@ def _encoding_findings(where: str, text: str) -> list[Finding]:
     out: list[Finding] = []
     m = _BASE64_BLOB.search(text) or _HEX_BLOB.search(text)
     if m:
-        out.append(Finding("encoded_payload", 0.3, where, m.group(0)[:40] + "...",
+        out.append(Finding("encoded_payload", 0.4, where, m.group(0)[:40] + "...",
                            "contains a long encoded blob the user can't read"))
     return out
 
