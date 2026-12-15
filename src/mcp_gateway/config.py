@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from mcp_gateway.policy import PolicyConfig
 
@@ -106,6 +106,8 @@ class PinningConfig(BaseModel):
     """
 
     mode: Literal["tofu", "manual"] = "tofu"
+    # How often to re-read upstream tool lists to catch definitions that change later.
+    resync_seconds: float = Field(default=60.0, ge=0)
 
 
 class LimitsConfig(BaseModel):
@@ -196,4 +198,7 @@ def load_config(path: str | Path) -> GatewayConfig:
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise ConfigError("config file must contain a mapping at the top level")
-    return GatewayConfig.model_validate(_substitute_env(raw))
+    try:
+        return GatewayConfig.model_validate(_substitute_env(raw))
+    except ValidationError as exc:
+        raise ConfigError(str(exc)) from exc

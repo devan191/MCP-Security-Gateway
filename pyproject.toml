@@ -31,7 +31,6 @@ dev = [
     "ruff>=0.8",
     "types-pyyaml>=6.0",
     "types-jsonschema>=4.23",
-    "pytest-asyncio>=0.24",
 ]
 
 [build-system]
@@ -44,8 +43,6 @@ packages = ["src/mcp_gateway"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
 
 [tool.mypy]
 strict = true
