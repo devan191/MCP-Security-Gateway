@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.1.0 (2026-12-15)
+
+First release.
+
+- Gateway core with a nine-stage call pipeline and an audit row for every decision.
+- Tool-poisoning scanner, tool pinning with rug-pull detection, policy engine with argument
+  guardrails, DLP for secrets in arguments, result guard for indirect prompt injection.
+- stdio and Streamable HTTP transports; OAuth resource-server auth with JWT (JWKS or HS256);
+  DNS-rebinding protection; `/health` and Prometheus `/metrics`.
+- SQLite and Postgres storage.
+- `mcp-gateway` CLI: `serve`, `check`, `pins`, `audit`, `scan`, `token`.
+- Evaluation suite: labelled dataset with a fixed dev/test split, attack scenarios, latency.
+- Docker image, Compose stack with Postgres and Prometheus, GitHub Actions CI.

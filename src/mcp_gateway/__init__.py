@@ -1,2 +1,3 @@
-def main() -> None:
-    print("Hello from mcp-gateway!")
+"""MCP Security Gateway."""
+
+__version__ = "0.1.0"

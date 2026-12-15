@@ -1,0 +1,90 @@
+# Architecture
+
+## Components
+
+| Module | Responsibility |
+|---|---|
+| `server.py` | Adapts the gateway to MCP. Builds a low-level `mcp.server.Server` with `tools/list` and `tools/call` handlers, runs it over stdio or Streamable HTTP, and adds `/health` and `/metrics`. Works out who the caller is (the token's `sub`, or `local_principal`). |
+| `gateway.py` | The core. `sync_tools()` lists, fingerprints, scans and pins every upstream tool. `list_tools()` returns what a principal may see. `call_tool()` runs the pipeline. Knows nothing about transports. |
+| `upstreams.py` | One long-lived `mcp.Client` per upstream (stdio child process, Streamable HTTP, or an in-process server in tests), entered on one `AsyncExitStack`. A failed upstream is logged and left down; the rest keep working. |
+| `scanner.py` | Rule-based detector for tool definitions and tool results. |
+| `pinning.py` | Fingerprints and the pure `decide_pin()` function. |
+| `policy.py` | Allow/deny rules, groups, argument guardrails. |
+| `dlp.py`, `validation.py`, `ratelimit.py` | Secrets in arguments; JSON Schema and size checks; token bucket and circuit breaker. |
+| `store.py` | SQLAlchemy async models for pins and the audit log. |
+| `auth.py` | Token verifiers used by the SDK's bearer-auth middleware. |
+
+## The call pipeline
+
+```
+tools/call notes__add_note {text}
+  │
+  ├─ 1 rate limit      per principal, token bucket              → denied: rate_limit
+  ├─ 2 resolve         split on "__", look up the catalog       → denied: resolve
+  ├─ 3 pin status      only approved tools run                  → denied: pinning
+  ├─ 4 policy          deny wins, then allow, then default      → denied: policy
+  ├─ 5 DLP             secret formats in any string argument    → denied: dlp
+  ├─ 6 schema          the tool's own inputSchema + size limit  → denied: validation
+  ├─ 7 forward         upstream's own credentials, timeout,     → error: upstream
+  │                    circuit breaker
+  ├─ 8 result size     max_result_bytes                         → denied: result_size
+  ├─ 9 result guard    scan text and structured content         → annotated or denied
+  └─ audit             one row per call, whatever the outcome
+```
+
+The order is deliberate. Cheap checks that need no upstream come first. Policy runs before DLP
+so that a call nobody may make is refused without inspecting its arguments. Schema validation
+runs last before forwarding so that DLP sees the raw arguments, even if they're malformed.
+
+Every refusal is a normal `CallToolResult` with `isError: true` and a sentence the model can
+read. Protocol errors are kept for protocol problems.
+
+## Tool sync and pinning
+
+```
+for each upstream:
+    tools = list_tools(cache_mode="bypass")          # never a cached list
+for each tool:
+    fp     = sha256(canonical JSON of name, title, description, inputSchema, annotations)
+    report = scanner.scan_tool(...)                  # including other upstreams' tool names
+    pin    = store.get_pin(upstream, tool)
+    decide_pin(existing=pin, new_fingerprint=fp, verdict, mode)
+```
+
+| Existing pin | Fingerprint | Scan | Mode | Result |
+|---|---|---|---|---|
+| none | – | clean | tofu | approved |
+| none | – | clean | manual | pending |
+| none | – | suspicious or malicious | any | pending |
+| any | same | – | – | keeps its status |
+| any | different | – | – | pending, and the old definition is kept until approved |
+
+Sync runs at start-up and again when a request arrives more than `resync_seconds` after the last
+one. If an upstream can't be listed, the gateway keeps what it last knew rather than dropping
+its tools.
+
+## Identity
+
+Over HTTP, the SDK's bearer middleware calls our `TokenVerifier`. `JwtTokenVerifier` checks the
+signature (JWKS or HS256), `exp`, `iss` and `aud` (the gateway's own resource URL), so a token
+minted for another service is refused. The principal is the token's `sub`. The gateway serves
+OAuth Protected Resource Metadata so clients can discover the authorization server.
+
+Over stdio, or HTTP with `auth.mode: none` on a loopback address, the principal is
+`server.local_principal`.
+
+Upstream credentials live in the upstream's `env` or `headers`, usually as `${ENV}` references.
+They are never sent to the client, and the client's token is never sent upstream.
+
+## Storage
+
+Two tables: `tool_pins` (primary key upstream + tool) and `audit_events`. SQLite (via
+`aiosqlite`) for a single machine, Postgres (via `asyncpg`) for a shared deployment. Tables are
+created at start-up. The audit write is awaited before the response is returned, so a crash can't
+lose a record of a call that happened; it is also most of the gateway's latency.
+
+## Concurrency
+
+Everything runs on one event loop. Tool sync holds a lock so two requests don't sync at once.
+The rate limiter and metrics are in-process, so several replicas need a shared limiter; pins and
+audit are already shared through the database.

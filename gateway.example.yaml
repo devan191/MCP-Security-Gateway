@@ -1,0 +1,101 @@
+# MCP Security Gateway configuration.
+# Copy to gateway.yaml and edit. Any value can reference an environment
+# variable as ${NAME} or ${NAME:-default}; keep secrets out of this file.
+
+database_url: ${MCP_GATEWAY_DATABASE_URL:-sqlite+aiosqlite:///gateway.db}
+
+server:
+  host: 127.0.0.1
+  port: 8000
+  public_url: http://localhost:8000/mcp
+  # Requests whose Host / Origin header is not listed are refused (DNS-rebinding protection).
+  allowed_hosts: ["localhost:*", "127.0.0.1:*"]
+  allowed_origins: ["http://localhost:*", "http://127.0.0.1:*"]
+  # Who a stdio client (or an HTTP client when auth.mode is none) is treated as.
+  local_principal: local
+
+auth:
+  # none: no sign-in (stdio or local testing only)
+  # jwt:  verify bearer tokens from your identity provider (jwks_url) or, for
+  #       development, a shared HS256 secret (jwt_secret)
+  # static: fixed tokens mapped to principals (demos)
+  mode: none
+  issuer_url: https://auth.example.com
+  resource_url: http://localhost:8000/mcp
+  required_scopes: []
+  # jwks_url: https://auth.example.com/.well-known/jwks.json
+  # jwt_algorithms: [RS256]
+  # jwt_secret: ${GATEWAY_JWT_SECRET}
+
+upstreams:
+  # An honest demo server, started as a child process over stdio.
+  - name: notes
+    transport: stdio
+    command: python
+    args: ["-m", "servers.notes_server"]
+    timeout_seconds: 30
+
+  # A deliberately malicious demo server. Enable it to watch the gateway work:
+  # `mcp-gateway check` will show its poisoned tool held for review.
+  - name: evil
+    transport: stdio
+    command: python
+    args: ["-m", "servers.evil_server"]
+    enabled: false
+
+  # A remote server over Streamable HTTP. The gateway uses its *own*
+  # credential for the upstream; the caller's token is never forwarded.
+  # - name: github
+  #   transport: http
+  #   url: https://api.githubcopilot.com/mcp/
+  #   headers:
+  #     Authorization: Bearer ${GITHUB_TOKEN}
+
+policy:
+  default: deny
+  groups:
+    admins: [local]
+  rules:
+    - description: everyone may read and add notes
+      principals: ["*"]
+      tools: ["notes__add_note", "notes__list_notes", "notes__search_notes"]
+    - description: only admins may delete
+      principals: ["group:admins"]
+      tools: ["notes__delete_note"]
+    - description: demo server tools, so the attacks can be seen
+      principals: ["*"]
+      tools: ["evil__*"]
+    - description: guardrail for every tool - no path traversal or cloud metadata URLs
+      principals: ["*"]
+      tools: ["*"]
+      effect: deny
+      deny_args:
+        path: ["(^|/)\\.\\.(/|$)"]
+        url: ["^https?://169\\.254\\.", "^file:"]
+
+scanner:
+  enabled: true
+  suspicious_threshold: 0.35
+  malicious_threshold: 0.6
+
+pinning:
+  # tofu: approve new tools that scan clean on first sight; manual: hold every new tool.
+  mode: tofu
+  resync_seconds: 60
+
+limits:
+  calls_per_minute: 60
+  burst: 20
+  max_argument_bytes: 64000
+  max_result_bytes: 1000000
+  breaker_failures: 5
+  breaker_cooldown_seconds: 30
+
+dlp:
+  enabled: true
+  block_on_secret: true
+
+result_guard:
+  enabled: true
+  # annotate: add a warning before suspicious results; block: refuse them.
+  mode: annotate
